@@ -1,0 +1,184 @@
+#!/usr/bin/env python3
+"""Prepare an upstream RustDesk Android checkout for independent regional packages."""
+import argparse
+import json
+from pathlib import Path
+import shutil
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from region_registry import load_registry
+
+OLD_PACKAGE = "com.carriez.flutter_hbb"
+
+
+def fail(message):
+    raise SystemExit(message)
+
+
+def replace_once(text, old, new, label):
+    count = text.count(old)
+    if count != 1:
+        fail(f"{label}: expected exactly one occurrence of {old!r}, found {count}")
+    return text.replace(old, new)
+
+
+def edit_file(path, replacements):
+    raw = path.read_bytes()
+    text = raw.decode("utf-8")
+    newline = "\r\n" if b"\r\n" in raw else "\n"
+    normalized = text.replace("\r\n", "\n")
+    for old, new in replacements:
+        normalized = replace_once(normalized, old, new, str(path))
+    path.write_bytes(normalized.replace("\n", newline).encode("utf-8"))
+
+
+def prepare(root, registry_path, test_signing):
+    root = root.resolve()
+    registry = load_registry(registry_path)
+    namespace = registry["androidNamespace"]
+    kotlin_root = root / "flutter/android/app/src/main/kotlin"
+    old_dir = kotlin_root / "com/carriez/flutter_hbb"
+    new_dir = kotlin_root / Path(namespace.replace(".", "/"))
+    if not old_dir.is_dir():
+        fail(f"Expected upstream Kotlin package directory is missing: {old_dir}")
+    if new_dir.exists():
+        fail(f"Target Kotlin package already exists: {new_dir}")
+    new_dir.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(old_dir), str(new_dir))
+    for parent in (kotlin_root / "com/carriez", kotlin_root / "com"):
+        try:
+            parent.rmdir()
+        except OSError:
+            pass
+
+    for path in new_dir.rglob("*.kt"):
+        raw = path.read_bytes()
+        text = raw.decode("utf-8")
+        if OLD_PACKAGE not in text:
+            fail(f"Expected old Kotlin package reference in {path}")
+        path.write_bytes(text.replace(OLD_PACKAGE, namespace).encode("utf-8"))
+
+    ffi_path = kotlin_root / "ffi.kt"
+    ffi_text = ffi_path.read_text(encoding="utf-8")
+    if "package ffi" not in ffi_text:
+        fail("JNI bridge package ffi must remain unchanged")
+    if f"import {namespace}.RdClipboardManager" not in ffi_text:
+        ffi_text = replace_once(
+            ffi_text,
+            f"import {OLD_PACKAGE}.RdClipboardManager",
+            f"import {namespace}.RdClipboardManager",
+            str(ffi_path),
+        )
+        ffi_path.write_text(ffi_text, encoding="utf-8")
+
+    boot = new_dir / "BootReceiver.kt"
+    boot_text = boot.read_text(encoding="utf-8")
+    boot_text = replace_once(
+        boot_text,
+        f'const val DEBUG_BOOT_COMPLETED = "{namespace}.DEBUG_BOOT_COMPLETED"\n\n',
+        "",
+        str(boot),
+    )
+    boot_text = replace_once(
+        boot_text,
+        "Intent.ACTION_BOOT_COMPLETED == intent.action || DEBUG_BOOT_COMPLETED == intent.action",
+        'Intent.ACTION_BOOT_COMPLETED == intent.action || "' + "$" + '{context.packageName}.DEBUG_BOOT_COMPLETED" == intent.action',
+        str(boot),
+    )
+    boot.write_text(boot_text, encoding="utf-8")
+
+    main_manifest = root / "flutter/android/app/src/main/AndroidManifest.xml"
+    edit_file(main_manifest, [
+        (f'package="{OLD_PACKAGE}"', f'package="{namespace}"'),
+        ('android:label="RustDesk"', 'android:label="@string/app_name"'),
+        (f'android:name="{OLD_PACKAGE}.DEBUG_BOOT_COMPLETED"', 'android:name="' + "$" + '{debugBootAction}"'),
+    ])
+    for rel in ("flutter/android/app/src/debug/AndroidManifest.xml", "flutter/android/app/src/profile/AndroidManifest.xml"):
+        edit_file(root / rel, [(f'package="{OLD_PACKAGE}"', f'package="{namespace}"')])
+
+    gradle = root / "flutter/android/app/build.gradle"
+    text = gradle.read_text(encoding="utf-8")
+    if "regionalRegistry" not in text:
+        text = replace_once(
+            text,
+            "}\n\ndef keystoreProperties = new Properties()",
+            "}\n\ndef regionalRegistryFile = rootProject.file('../../regions.json')\n"
+            "if (!regionalRegistryFile.isFile()) throw new GradleException('Missing regions.json')\n"
+            "def regionalRegistry = new JsonSlurper().parse(regionalRegistryFile)\n\n"
+            "def keystoreProperties = new Properties()",
+            str(gradle),
+        )
+    text = replace_once(text, f'namespace "{OLD_PACKAGE}"', "namespace regionalRegistry.androidNamespace", str(gradle))
+    text = replace_once(text, f'applicationId "{OLD_PACKAGE}"', "applicationId regionalRegistry.androidNamespace", str(gradle))
+    flavor_block = (
+        '    flavorDimensions "region"\n'
+        '    productFlavors {\n'
+        '        regionalRegistry.regions.each { region ->\n'
+        '            create(region.android.flavor) {\n'
+        '                dimension "region"\n'
+        '                applicationId region.android.applicationId\n'
+        '                resValue "string", "app_name", region.appName\n'
+        '                manifestPlaceholders = [\n'
+        '                    debugBootAction: "' + "$" + '{region.android.applicationId}.DEBUG_BOOT_COMPLETED"\n'
+        '                ]\n'
+        '            }\n'
+        '        }\n'
+        '    }\n\n'
+    )
+    if 'flavorDimensions "region"' not in text:
+        text = replace_once(text, "    signingConfigs {\n", flavor_block + "    signingConfigs {\n", str(gradle))
+    if test_signing:
+        text = replace_once(text, "signingConfig signingConfigs.release", "signingConfig signingConfigs.debug", str(gradle))
+    gradle.write_text(text, encoding="utf-8")
+
+    leftovers = []
+    for path in (root / "flutter/android").rglob("*"):
+        if path.is_file() and path.suffix in (".kt", ".xml", ".gradle"):
+            try:
+                content = path.read_text(encoding="utf-8")
+            except UnicodeDecodeError:
+                continue
+            if OLD_PACKAGE in content:
+                leftovers.append(str(path.relative_to(root)))
+    if leftovers:
+        fail("Old Android package references remain: " + ", ".join(leftovers))
+
+    kt_files = list((root / "flutter/android/app/src/main/kotlin").rglob("*.kt"))
+    external_files = [str(path.relative_to(root)) for path in kt_files if "external fun" in path.read_text(encoding="utf-8")]
+    if external_files != ["flutter/android/app/src/main/kotlin/ffi.kt"]:
+        fail("All Android external fun declarations must remain in ffi.kt: " + ", ".join(external_files))
+    if "package ffi" not in ffi_path.read_text(encoding="utf-8"):
+        fail("JNI bridge package ffi was changed")
+
+    result = {
+        "namespace": namespace,
+        "regions": [
+            {
+                "code": region["code"],
+                "appName": region["appName"],
+                "flavor": region["android"]["flavor"],
+                "applicationId": region["android"]["applicationId"],
+            }
+            for region in registry["regions"]
+        ],
+        "kotlin_package_relocated": True,
+        "ffi_package_preserved": True,
+        "test_debug_signing": test_signing,
+        "icon": "upstream unchanged",
+    }
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--root", type=Path, default=Path.cwd())
+    parser.add_argument("--registry", type=Path, required=True)
+    parser.add_argument("--test-signing", action="store_true")
+    args = parser.parse_args()
+    result = prepare(args.root, args.registry, args.test_signing)
+    print(json.dumps(result, indent=2, sort_keys=True))
+
+
+if __name__ == "__main__":
+    main()
