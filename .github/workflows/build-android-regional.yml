@@ -73,7 +73,7 @@ jobs:
       working-directory: source
       shell: bash
       run: |
-        cargo_version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
+        cargo_version=$(grep -m1 '^version = "' Cargo.toml | cut -d '"' -f2)
         flutter_version=$(sed -n 's/^version: \([0-9.]*\).*/\1/p' flutter/pubspec.yaml | head -n 1)
         test "$cargo_version" = "$UPSTREAM_VERSION"
         test "$flutter_version" = "$UPSTREAM_VERSION"
@@ -124,7 +124,7 @@ jobs:
         retention-days: 7
 
   native:
-    name: Build native Android library ($${{ matrix.abi }})
+    name: Build native Android library (${{ matrix.abi }})
     needs: [prepare, bridge]
     runs-on: ubuntu-24.04
     timeout-minutes: 180
