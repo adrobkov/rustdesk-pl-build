@@ -173,6 +173,7 @@ jobs:
     env:
       VARIANT: ${{ matrix.variant.code }}
       APP_NAME: ${{ matrix.variant.appName }}
+      EXE_NAME: ${{ matrix.variant.windows.executable }}
     defaults:
       run:
         working-directory: source
@@ -278,7 +279,7 @@ jobs:
         python3 .\build.py --portable --flutter --skip-portable-pack --hwcodec --vram
         if ($LASTEXITCODE -ne 0) { throw "RustDesk build failed: $LASTEXITCODE" }
         Move-Item ./flutter/build/windows/x64/runner/Release ./dist
-        Rename-Item ./dist/rustdesk.exe "$env:APP_NAME.exe"
+        Rename-Item ./dist/rustdesk.exe "$env:EXE_NAME"
         Copy-Item ./LICENCE ./dist/LICENCE -ErrorAction Stop
     - name: Add upstream WindowInjection helper
       uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
@@ -324,9 +325,9 @@ jobs:
         }
         $branding = Get-Content ./VARIANT-BRANDING.json -Raw | ConvertFrom-Json
         if ($branding.application -cne $env:APP_NAME -or $branding.variant -cne $env:VARIANT) { throw 'Branding manifest mismatch' }
-        $exe = Join-Path $dist "$env:APP_NAME.exe"
+        $exe = Join-Path $dist $env:EXE_NAME
         $metadata = (Get-Item -LiteralPath $exe).VersionInfo
-        if ($metadata.ProductName -cne $env:APP_NAME -or $metadata.OriginalFilename -cne "$env:APP_NAME.exe") { throw 'EXE metadata identity mismatch' }
+        if ($metadata.ProductName -cne $env:APP_NAME -or $metadata.OriginalFilename -cne $env:EXE_NAME) { throw 'EXE metadata identity mismatch' }
         if ($metadata.FileDescription -cne "$env:APP_NAME Remote Desktop") { throw 'EXE description mismatch' }
         if ($metadata.ProductVersion -notmatch ('^' + [regex]::Escape($env:UPSTREAM_VERSION) + '([.+-]|$)')) { throw "Unexpected EXE version: $($metadata.ProductVersion)" }
         foreach ($asset in @('icon.png', 'icon.ico')) {
@@ -365,6 +366,7 @@ jobs:
         $branding = Get-Content ./VARIANT-BRANDING.json -Raw | ConvertFrom-Json
         $manifest = @{
           application = $env:APP_NAME
+          executable = $env:EXE_NAME
           variant = $env:VARIANT
           upstream_version = $env:UPSTREAM_VERSION
           upstream_commit = $env:UPSTREAM_COMMIT
