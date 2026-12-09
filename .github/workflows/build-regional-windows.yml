@@ -3,9 +3,8 @@ name: Build RustDesk regional clients (Windows x64)
   workflow_dispatch:
     inputs:
       variant:
-        description: Client variant
-        type: choice
-        options: [ALL, PL, EE, RU]
+        description: ALL or comma-separated ISO region codes
+        type: string
         default: ALL
       upstream_version:
         description: Exact upstream Cargo/Flutter version
@@ -16,10 +15,12 @@ name: Build RustDesk regional clients (Windows x64)
         type: string
         default: '95cca3f661f635b3cc85c04935fe8d96d8f432ef'
   push:
-    branches: ['build/variants-1.5.3']
+    branches: ['build/variants-1.5.3', 'build/android-variants-1.5.5']
     paths:
       - '.github/workflows/build-regional-windows.yml'
       - 'scripts/brand_windows.py'
+      - 'scripts/region_registry.py'
+      - 'regions.json'
 permissions:
   contents: read
 concurrency:
@@ -28,6 +29,7 @@ concurrency:
 env:
   UPSTREAM_VERSION: ${{ inputs.upstream_version || '1.5.3' }}
   UPSTREAM_COMMIT: ${{ inputs.upstream_commit || '95cca3f661f635b3cc85c04935fe8d96d8f432ef' }}
+  REQUESTED_VARIANTS: ${{ inputs.variant || 'ALL' }}
   RUST_VERSION: '1.75'
   LLVM_VERSION: '15.0.6'
   FLUTTER_VERSION: '3.24.5'
@@ -37,7 +39,26 @@ env:
   CARGO_EXPAND_VERSION: '1.0.95'
   FLUTTER_RUST_BRIDGE_VERSION: '1.80.1'
 jobs:
+  prepare:
+    name: Validate regional registry and select variants
+    runs-on: ubuntu-22.04
+    outputs:
+      regions: ${{ steps.select.outputs.regions }}
+    steps:
+    - name: Checkout builder
+      uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      with:
+        path: builder
+        persist-credentials: false
+    - name: Select registered regions
+      id: select
+      shell: bash
+      run: |
+        regions=$(python3 builder/scripts/region_registry.py --registry builder/regions.json --requested "$REQUESTED_VARIANTS" --format json)
+        echo "regions=$regions" >> "$GITHUB_OUTPUT"
+
   bridge:
+    needs: [prepare]
     name: Generate shared Flutter bridge and validate branding
     runs-on: ubuntu-22.04
     timeout-minutes: 90
@@ -67,8 +88,8 @@ jobs:
     - name: Check all branding anchors and generated icon hashes
       shell: bash
       run: |
-        for region in PL EE RU; do
-          python3 ../builder/scripts/brand_windows.py --check-only --variant "$region" --version "$UPSTREAM_VERSION" --commit "$UPSTREAM_COMMIT"
+        for region in $(python3 ../builder/scripts/region_registry.py --registry ../builder/regions.json --requested "$REQUESTED_VARIANTS" --format codes); do
+          python3 ../builder/scripts/brand_windows.py --check-only --variant "$region" --registry ../builder/regions.json --version "$UPSTREAM_VERSION" --commit "$UPSTREAM_COMMIT"
         done
         test -z "$(git status --porcelain --ignore-submodules=none)"
     - name: Install prerequisites
@@ -142,16 +163,16 @@ jobs:
 
   windows:
     name: Build and verify ${{ matrix.variant }} Windows x64
-    needs: [bridge, helper]
+    needs: [bridge, helper, prepare]
     runs-on: windows-2022
     timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
-        variant: ${{ fromJSON(inputs.variant == 'PL' && '["PL"]' || inputs.variant == 'EE' && '["EE"]' || inputs.variant == 'RU' && '["RU"]' || '["PL","EE","RU"]') }}
+        variant: ${{ fromJSON(needs.prepare.outputs.regions) }}
     env:
-      VARIANT: ${{ matrix.variant }}
-      APP_NAME: ${{ matrix.variant == 'RU' && 'RustDeskRu' || format('RustDesk{0}', matrix.variant) }}
+      VARIANT: ${{ matrix.variant.code }}
+      APP_NAME: ${{ matrix.variant.appName }}
     defaults:
       run:
         working-directory: source
@@ -177,7 +198,7 @@ jobs:
         persist-credentials: false
     - name: Apply exact variant branding
       shell: bash
-      run: python ../builder/scripts/brand_windows.py --variant "$VARIANT" --version "$UPSTREAM_VERSION" --commit "$UPSTREAM_COMMIT"
+      run: python ../builder/scripts/brand_windows.py --variant "$VARIANT" --registry ../builder/regions.json --version "$UPSTREAM_VERSION" --commit "$UPSTREAM_COMMIT"
     - name: Restore shared bridge
       uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
       with:
@@ -352,6 +373,7 @@ jobs:
         }
         $manifest | ConvertTo-Json -Depth 10 | Set-Content ./dist/BUILD-PROVENANCE.json -Encoding utf8
         Copy-Item ../builder/scripts/brand_windows.py ./dist/BRANDING-SOURCE.py
+        Copy-Item ../builder/regions.json ./dist/regions.json
         Copy-Item ../builder/.github/workflows/build-regional-windows.yml ./dist/BUILD-WORKFLOW.yml
         Get-ChildItem ./dist -File -Recurse | Sort-Object FullName | ForEach-Object {
           $relative = $_.FullName.Substring($dist.Length + 1).Replace('\','/')
