@@ -86,12 +86,14 @@ def prepare(root, registry_path, test_signing):
         'Intent.ACTION_BOOT_COMPLETED == intent.action || "' + "$" + '{context.packageName}.DEBUG_BOOT_COMPLETED" == intent.action',
         str(boot),
     )
+    boot_text = replace_once(boot_text, 'Toast.makeText(context, "RustDesk is Open", Toast.LENGTH_LONG).show()', 'Toast.makeText(context, context.getString(R.string.app_name) + " is Open", Toast.LENGTH_LONG).show()', str(boot))
     boot.write_text(boot_text, encoding="utf-8")
 
     main_manifest = root / "flutter/android/app/src/main/AndroidManifest.xml"
     edit_file(main_manifest, [
         (f'package="{OLD_PACKAGE}"', f'package="{namespace}"'),
         ('android:label="RustDesk"', 'android:label="@string/app_name"'),
+        ('android:label="RustDesk Input"', 'android:label="@string/input_service_name"'),
         (f'android:name="{OLD_PACKAGE}.DEBUG_BOOT_COMPLETED"', 'android:name="' + "$" + '{debugBootAction}"'),
     ])
     for rel in ("flutter/android/app/src/debug/AndroidManifest.xml", "flutter/android/app/src/profile/AndroidManifest.xml"):
@@ -119,6 +121,7 @@ def prepare(root, registry_path, test_signing):
         '                dimension "region"\n'
         '                applicationId region.android.applicationId\n'
         '                resValue "string", "app_name", region.appName\n'
+        '                resValue "string", "input_service_name", "${region.appName} Input"\n'
         '                manifestPlaceholders = [\n'
         '                    debugBootAction: "' + "$" + '{region.android.applicationId}.DEBUG_BOOT_COMPLETED"\n'
         '                ]\n'
