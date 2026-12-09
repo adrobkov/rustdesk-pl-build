@@ -162,7 +162,7 @@ jobs:
         retention-days: 7
 
   windows:
-    name: Build and verify ${{ matrix.variant }} Windows x64
+    name: Build and verify ${{ matrix.variant.appName }} Windows x64
     needs: [bridge, helper, prepare]
     runs-on: windows-2022
     timeout-minutes: 180
@@ -208,6 +208,19 @@ jobs:
       uses: KyleMayes/install-llvm-action@ebc0426251bc40c7cd31162802432c68818ab8f0
       with:
         version: ${{ env.LLVM_VERSION }}
+    - name: Ensure unzip is available for Flutter setup
+      shell: pwsh
+      run: |
+        $gitUnzip = "C:\Program Files\Git\usr\bin\unzip.exe"
+        if (Test-Path $gitUnzip) {
+          $unzipDir = Split-Path $gitUnzip
+        } else {
+          choco install unzip -y --no-progress
+          $unzip = Get-Command unzip.exe -ErrorAction Stop
+          $unzipDir = Split-Path $unzip.Source
+        }
+        $env:PATH = "$unzipDir;$env:PATH"
+        Add-Content -Path $env:GITHUB_PATH -Value $unzipDir -Encoding utf8
     - name: Install Flutter
       uses: subosito/flutter-action@2783a3f08e1baf891508463f8c6653c258246225
       with:
