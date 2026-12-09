@@ -1,0 +1,416 @@
+name: Build RustDesk regional clients (Android)
+'on':
+  workflow_dispatch:
+    inputs:
+      regions:
+        description: ALL or comma-separated ISO region codes
+        type: string
+        default: ALL
+  push:
+    branches: ['build/android-variants-1.5.5']
+    paths:
+      - '.github/workflows/build-android-regional.yml'
+      - 'regions.json'
+      - 'scripts/region_registry.py'
+      - 'scripts/prepare_android.py'
+permissions:
+  contents: read
+concurrency:
+  group: regional-android-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  UPSTREAM_VERSION: '1.5.5'
+  UPSTREAM_COMMIT: 'c8fcee54fa301850cbe22190e0c2dc38ba4f67bf'
+  REQUESTED_REGIONS: ${{ inputs.regions || 'ALL' }}
+  RUST_VERSION: '1.75'
+  ANDROID_FLUTTER_VERSION: '3.24.5'
+  NDK_VERSION: 'r28c'
+  CARGO_NDK_VERSION: '3.1.2'
+  VCPKG_COMMIT_ID: '9e593bb18ea69cc5095e012465dcd675a822ed0d'
+  CARGO_EXPAND_VERSION: '1.0.95'
+  FLUTTER_RUST_BRIDGE_VERSION: '1.80.1'
+
+jobs:
+  prepare:
+    name: Validate registry and select Android variants
+    runs-on: ubuntu-22.04
+    outputs:
+      regions: ${{ steps.select.outputs.regions }}
+    steps:
+    - name: Checkout builder
+      uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      with:
+        path: builder
+        persist-credentials: false
+    - name: Validate and select regions
+      id: select
+      shell: bash
+      run: |
+        regions=$(python3 builder/scripts/region_registry.py --registry builder/regions.json --requested "$REQUESTED_REGIONS" --format json)
+        echo "regions=$regions" >> "$GITHUB_OUTPUT"
+        echo "Selected regions: $(python3 builder/scripts/region_registry.py --registry builder/regions.json --requested "$REQUESTED_REGIONS" --format codes)"
+
+  bridge:
+    name: Generate Flutter Rust bridge for upstream 1.5.5
+    needs: [prepare]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+    - name: Checkout builder
+      uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      with:
+        path: builder
+        persist-credentials: false
+    - name: Checkout pinned upstream source
+      uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      with:
+        repository: rustdesk/rustdesk
+        ref: ${{ env.UPSTREAM_COMMIT }}
+        path: source
+        submodules: recursive
+        persist-credentials: false
+    - name: Verify upstream version pins
+      working-directory: source
+      shell: bash
+      run: |
+        cargo_version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
+        flutter_version=$(sed -n 's/^version: \([0-9.]*\).*/\1/p' flutter/pubspec.yaml | head -n 1)
+        test "$cargo_version" = "$UPSTREAM_VERSION"
+        test "$flutter_version" = "$UPSTREAM_VERSION"
+        test "$(git rev-parse HEAD)" = "$UPSTREAM_COMMIT"
+    - name: Install prerequisites
+      run: |
+        sudo apt-get install ca-certificates -y
+        sudo apt-get update -y
+        sudo apt-get install -y clang cmake curl gcc git g++ libclang-dev libgtk-3-dev llvm-dev nasm ninja-build pkg-config wget
+    - name: Install Rust toolchain
+      uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
+      with:
+        toolchain: ${{ env.RUST_VERSION }}
+        targets: x86_64-unknown-linux-gnu
+        components: rustfmt
+    - name: Install Flutter for bridge
+      uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+      with:
+        channel: stable
+        flutter-version: '3.22.3'
+        cache: true
+    - name: Install Flutter Rust bridge dependencies
+      working-directory: source
+      shell: bash
+      run: |
+        cargo install cargo-expand --version "$CARGO_EXPAND_VERSION" --locked
+        cargo install flutter_rust_bridge_codegen --version "$FLUTTER_RUST_BRIDGE_VERSION" --features uuid --locked
+        sed -i -e 's/extended_text: 14.0.0/extended_text: 13.0.0/g' flutter/pubspec.yaml
+        git apply .github/patches/flutter_3.22_bridge_pubspec.lock.diff
+        pushd flutter && flutter pub get --enforce-lockfile && popd
+    - name: Generate bridge
+      working-directory: source
+      run: |
+        ~/.cargo/bin/flutter_rust_bridge_codegen --rust-input ./src/flutter_ffi.rs --dart-output ./flutter/lib/generated_bridge.dart --c-output ./flutter/macos/Runner/bridge_generated.h
+        cp ./flutter/macos/Runner/bridge_generated.h ./flutter/ios/Runner/bridge_generated.h
+    - name: Upload bridge
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      with:
+        name: regional-android-bridge
+        path: |
+          source/src/bridge_generated.rs
+          source/src/bridge_generated.io.rs
+          source/flutter/lib/generated_bridge.dart
+          source/flutter/lib/generated_bridge.freezed.dart
+          source/flutter/macos/Runner/bridge_generated.h
+          source/flutter/ios/Runner/bridge_generated.h
+        if-no-files-found: error
+        retention-days: 7
+
+  native:
+    name: Build native Android library ($${{ matrix.abi }})
+    needs: [prepare, bridge]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - abi: arm64-v8a
+            target: aarch64-linux-android
+            ndk_script: ndk_arm64.sh
+            cxx_path: aarch64-linux-android
+          - abi: armeabi-v7a
+            target: armv7-linux-androideabi
+            ndk_script: ndk_arm.sh
+            cxx_path: arm-linux-androideabi
+          - abi: x86_64
+            target: x86_64-linux-android
+            ndk_script: ndk_x64.sh
+            cxx_path: x86_64-linux-android
+    steps:
+    - name: Free disk space
+      uses: jlumbroso/free-disk-space@54081f138730dfa15788a46383842cd2f914a1be
+      with:
+        tool-cache: false
+        android: false
+        dotnet: true
+        haskell: true
+        large-packages: false
+        docker-images: true
+        swap-storage: false
+    - name: Install dependencies
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y clang cmake curl gcc-multilib git g++ g++-multilib libayatana-appindicator3-dev libasound2-dev libc6-dev libclang-dev libunwind-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libgtk-3-dev libpulse-dev libva-dev libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxdo-dev libxfixes-dev llvm-dev nasm ninja-build openjdk-17-jdk-headless pkg-config tree wget
+    - name: Checkout builder
+      uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      with:
+        path: builder
+        persist-credentials: false
+    - name: Checkout pinned upstream source
+      uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      with:
+        repository: rustdesk/rustdesk
+        ref: ${{ env.UPSTREAM_COMMIT }}
+        path: source
+        submodules: recursive
+        persist-credentials: false
+    - name: Prepare Android package and verify JNI contract
+      working-directory: source
+      shell: bash
+      run: |
+        cp ../builder/regions.json ./regions.json
+        python3 ../builder/scripts/prepare_android.py --root . --registry ../builder/regions.json
+        bad=0
+        grep -rnE --include='*.rs' 'fn Java_' src libs | grep -v 'fn Java_ffi_FFI_' && bad=1
+        grep -rl --include='*.kt' 'external fun' flutter/android | grep -vx 'flutter/android/app/src/main/kotlin/ffi.kt' && bad=1
+        grep -rn --include='*.rs' 'com/carriez' src libs && bad=1
+        if [ "$bad" = 1 ]; then
+          echo "::error::Android JNI exports must stay in ffi.FFI; see upstream AGENTS.md"
+          exit 1
+        fi
+    - name: Restore generated Flutter bridge
+      uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+      with:
+        name: regional-android-bridge
+        path: source
+    - uses: nttld/setup-ndk@ed92fe6cadad69be94a966a7ee3271275e62f779
+      id: setup-ndk
+      with:
+        ndk-version: ${{ env.NDK_VERSION }}
+        add-to-path: true
+    - name: Setup vcpkg
+      uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2
+      with:
+        vcpkgDirectory: /opt/artifacts/vcpkg
+        vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
+        doNotCache: true
+    - name: Install Android native dependencies
+      working-directory: source
+      env:
+        ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+        ANDROID_NDK_ROOT: ${{ steps.setup-ndk.outputs.ndk-path }}
+        ANDROID_ABI: ${{ matrix.abi }}
+      shell: bash
+      run: |
+        ./flutter/build_android_deps.sh "$ANDROID_ABI"
+    - name: Install Rust toolchain
+      uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
+      with:
+        toolchain: ${{ env.RUST_VERSION }}
+        components: rustfmt
+    - name: Build RustDesk native library
+      working-directory: source
+      env:
+        ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+        ANDROID_NDK_ROOT: ${{ steps.setup-ndk.outputs.ndk-path }}
+      shell: bash
+      run: |
+        rustup target add "${{ matrix.target }}"
+        cargo install cargo-ndk --version "$CARGO_NDK_VERSION" --locked
+        ./flutter/${{ matrix.ndk_script }}
+        mkdir -p "native/${{ matrix.abi }}"
+        cp "target/${{ matrix.target }}/release/liblibrustdesk.so" "native/${{ matrix.abi }}/librustdesk.so"
+        cp "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/${{ matrix.cxx_path }}/libc++_shared.so" "native/${{ matrix.abi }}/libc++_shared.so"
+    - name: Upload native library
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      with:
+        name: android-native-${{ matrix.abi }}
+        path: source/native/
+        if-no-files-found: error
+        retention-days: 7
+
+  package:
+    name: Build and verify regional universal APKs
+    needs: [prepare, bridge, native]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      REGIONS_JSON: ${{ needs.prepare.outputs.regions }}
+    steps:
+    - name: Install Java and Android tools
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y openjdk-17-jdk-headless unzip
+    - name: Checkout builder
+      uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      with:
+        path: builder
+        persist-credentials: false
+    - name: Checkout pinned upstream source
+      uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      with:
+        repository: rustdesk/rustdesk
+        ref: ${{ env.UPSTREAM_COMMIT }}
+        path: source
+        submodules: recursive
+        persist-credentials: false
+    - name: Prepare regional package flavors
+      working-directory: source
+      shell: bash
+      run: |
+        cp ../builder/regions.json ./regions.json
+        python3 ../builder/scripts/prepare_android.py --root . --registry ../builder/regions.json --test-signing
+        bad=0
+        grep -rnE --include='*.rs' 'fn Java_' src libs | grep -v 'fn Java_ffi_FFI_' && bad=1
+        grep -rl --include='*.kt' 'external fun' flutter/android | grep -vx 'flutter/android/app/src/main/kotlin/ffi.kt' && bad=1
+        grep -rn --include='*.rs' 'com/carriez' src libs && bad=1
+        if [ "$bad" = 1 ]; then
+          echo "::error::Android JNI contract failed"
+          exit 1
+        fi
+    - name: Restore generated Flutter bridge
+      uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+      with:
+        name: regional-android-bridge
+        path: source
+    - name: Download all Android native libraries
+      uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+      with:
+        pattern: android-native-*
+        path: source/native
+        merge-multiple: true
+    - name: Install NDK
+      uses: nttld/setup-ndk@ed92fe6cadad69be94a966a7ee3271275e62f779
+      id: setup-ndk
+      with:
+        ndk-version: ${{ env.NDK_VERSION }}
+        add-to-path: true
+    - name: Install Flutter
+      uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+      with:
+        channel: stable
+        flutter-version: ${{ env.ANDROID_FLUTTER_VERSION }}
+    - name: Patch Flutter and resolve locked packages
+      working-directory: source
+      shell: bash
+      run: |
+        flutter_root="$(dirname "$(dirname "$(which flutter)")")"
+        cp .github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff "$flutter_root/"
+        pushd "$flutter_root"
+        git apply flutter_3.24.4_dropdown_menu_enableFilter.diff
+        popd
+        pushd flutter
+        flutter pub get --enforce-lockfile
+        popd
+    - name: Stage native libraries for all ABIs
+      working-directory: source
+      shell: bash
+      run: |
+        for abi in arm64-v8a armeabi-v7a x86_64; do
+          test -s "native/$abi/librustdesk.so"
+          test -s "native/$abi/libc++_shared.so"
+          mkdir -p "flutter/android/app/src/main/jniLibs/$abi"
+          cp "native/$abi/librustdesk.so" "flutter/android/app/src/main/jniLibs/$abi/"
+          cp "native/$abi/libc++_shared.so" "flutter/android/app/src/main/jniLibs/$abi/"
+        done
+        sed -i 's/org.gradle.jvmargs=-Xmx1024M/org.gradle.jvmargs=-Xmx2g/g' flutter/android/gradle.properties
+    - name: Build, inspect and package each selected region
+      working-directory: source
+      shell: bash
+      env:
+        JAVA_HOME: /usr/lib/jvm/java-17-openjdk-amd64
+      run: |
+        export PATH="$JAVA_HOME/bin:$PATH"
+        mkdir -p dist
+        aapt="$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" -type f -name aapt | sort -V | tail -n 1)"
+        apksigner="$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+        test -x "$aapt"
+        test -x "$apksigner"
+        while IFS=$'\t' read -r code app_name flavor app_id; do
+          echo "Building $app_name ($app_id)"
+          rm -f flutter/build/app/outputs/flutter-apk/*.apk
+          pushd flutter
+          flutter build apk --release --flavor "$flavor"
+          popd
+          mapfile -t apks < <(find flutter/build/app/outputs/flutter-apk -maxdepth 1 -type f -name '*.apk' | sort)
+          if [ "${#apks[@]}" -ne 1 ]; then
+            echo "Expected exactly one universal APK for $flavor; found ${#apks[@]}"
+            printf '%s\n' "${apks[@]}"
+            exit 1
+          fi
+          apk="${apks[0]}"
+          badging="$("$aapt" dump badging "$apk")"
+          grep -F "package: name='$app_id'" <<< "$badging"
+          grep -F "application-label:'$app_name'" <<< "$badging"
+          grep -F "versionName='$UPSTREAM_VERSION'" <<< "$badging"
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            unzip -Z1 "$apk" | grep -Fx "lib/$abi/librustdesk.so" >/dev/null
+            unzip -Z1 "$apk" | grep -Fx "lib/$abi/libc++_shared.so" >/dev/null
+          done
+          cert_info="$("$apksigner" verify --print-certs "$apk" 2>&1)"
+          cert_fingerprint="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' <<< "$cert_info" | head -n 1)"
+          test -n "$cert_fingerprint"
+          out="dist/$app_name"
+          mkdir -p "$out"
+          cp "$apk" "$out/$app_name-$UPSTREAM_VERSION-android-universal.apk"
+          cp LICENCE "$out/LICENCE"
+          cp ../builder/regions.json "$out/regions.json"
+          cp ../builder/scripts/prepare_android.py "$out/prepare_android.py"
+          cp ../builder/scripts/region_registry.py "$out/region_registry.py"
+          cp ../builder/.github/workflows/build-android-regional.yml "$out/BUILD-WORKFLOW.yml"
+          APP_NAME="$app_name" REGION_CODE="$code" APP_ID="$app_id" FLAVOR="$flavor" APK_CERT="$cert_fingerprint" APK_PATH="$out/$app_name-$UPSTREAM_VERSION-android-universal.apk" python3 - <<'PY'
+        import hashlib
+        import json
+        import os
+        from pathlib import Path
+
+        apk = Path(os.environ["APK_PATH"])
+        manifest = {
+            "application": os.environ["APP_NAME"],
+            "region": os.environ["REGION_CODE"],
+            "android_namespace": "ru.apiva.rustdesk",
+            "application_id": os.environ["APP_ID"],
+            "gradle_flavor": os.environ["FLAVOR"],
+            "upstream_version": os.environ["UPSTREAM_VERSION"],
+            "upstream_commit": os.environ["UPSTREAM_COMMIT"],
+            "upstream_source": "https://github.com/rustdesk/rustdesk/tree/" + os.environ["UPSTREAM_COMMIT"],
+            "builder_commit": os.environ["GITHUB_SHA"],
+            "build_run": os.environ["GITHUB_SERVER_URL"] + "/" + os.environ["GITHUB_REPOSITORY"] + "/actions/runs/" + os.environ["GITHUB_RUN_ID"],
+            "native_abis": ["arm64-v8a", "armeabi-v7a", "x86_64"],
+            "apk_sha256": hashlib.sha256(apk.read_bytes()).hexdigest(),
+            "signing": {
+                "mode": "ephemeral Android debug keystore",
+                "certificate_sha256": os.environ["APK_CERT"],
+                "in_place_update_compatible_across_runs": False
+            },
+            "icon": "Upstream RustDesk icon unchanged; regional emblem deferred"
+        }
+        (apk.parent / "BUILD-PROVENANCE.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        (apk.parent / "README-INSTALL.txt").write_text(
+            "TEST BUILD ONLY. Install this APK beside other regional variants; its package ID is unique.\n"
+            "This build uses an ephemeral CI debug signing key. A later workflow run uses a different key, so it cannot update this installation in place. Uninstalling first removes that app's local data. Do not use for production or Play Store distribution.\n"
+            "The original RustDesk icon is retained for this pilot. Server addresses and keys are not embedded; configure the intended server in the app.\n",
+            encoding="utf-8"
+        )
+        files = [p for p in apk.parent.iterdir() if p.is_file() and p.name != "SHA256SUMS.txt"]
+        sums = []
+        for path in sorted(files):
+            sums.append(hashlib.sha256(path.read_bytes()).hexdigest() + "  " + path.name)
+        (apk.parent / "SHA256SUMS.txt").write_text("\n".join(sums) + "\n", encoding="ascii")
+        PY
+        done < <(../builder/scripts/region_registry.py --registry ../builder/regions.json --requested "$REQUESTED_REGIONS" --format tsv)
+    - name: Upload regional Android APKs
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      with:
+        name: RustDesk-${{ env.UPSTREAM_VERSION }}-Android-regional
+        path: source/dist/
+        if-no-files-found: error
+        retention-days: 30
