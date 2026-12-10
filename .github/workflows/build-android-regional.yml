@@ -138,15 +138,24 @@ jobs:
             target: aarch64-linux-android
             ndk_script: ndk_arm64.sh
             cxx_path: aarch64-linux-android
+            vcpkg_commit: 9e593bb18ea69cc5095e012465dcd675a822ed0d
           - abi: armeabi-v7a
             target: armv7-linux-androideabi
             ndk_script: ndk_arm.sh
             cxx_path: arm-linux-androideabi
+            vcpkg_commit: 6f29f12e82a8293156836ad81cc9bf5af41fe836
           - abi: x86_64
             target: x86_64-linux-android
             ndk_script: ndk_x64.sh
             cxx_path: x86_64-linux-android
+            vcpkg_commit: 9e593bb18ea69cc5095e012465dcd675a822ed0d
     steps:
+    - name: Export GitHub Actions cache environment variables
+      uses: actions/github-script@d7906e4ad0b1822421a7e6a35d5ca353c962f410
+      with:
+        script: |
+          core.exportVariable('ACTIONS_CACHE_URL', process.env.ACTIONS_CACHE_URL || '');
+          core.exportVariable('ACTIONS_RUNTIME_TOKEN', process.env.ACTIONS_RUNTIME_TOKEN || '');
     - name: Free disk space
       uses: jlumbroso/free-disk-space@54081f138730dfa15788a46383842cd2f914a1be
       with:
@@ -202,8 +211,8 @@ jobs:
       uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2
       with:
         vcpkgDirectory: /opt/artifacts/vcpkg
-        vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
-        doNotCache: true
+        vcpkgGitCommitId: ${{ matrix.vcpkg_commit }}
+        doNotCache: false
     - name: Install Android native dependencies
       working-directory: source
       env:
