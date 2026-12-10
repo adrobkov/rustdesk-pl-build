@@ -9,17 +9,35 @@ import struct
 import subprocess
 import zlib
 
-VARIANTS = {
-    "PL": ("RustDeskPL", (181, 32, 53)),
-    "EE": ("RustDeskEE", (23, 85, 168)),
-    "RU": ("RustDeskRu", (24, 120, 71)),
-}
+from region_registry import load_registry
+
 GLYPHS = {
-    "P": ("11110", "10001", "10001", "11110", "10000", "10000", "10000"),
-    "L": ("10000", "10000", "10000", "10000", "10000", "10000", "11111"),
+    "A": ("01110", "10001", "10001", "11111", "10001", "10001", "10001"),
+    "B": ("11110", "10001", "10001", "11110", "10001", "10001", "11110"),
+    "C": ("01111", "10000", "10000", "10000", "10000", "10000", "01111"),
+    "D": ("11110", "10001", "10001", "10001", "10001", "10001", "11110"),
     "E": ("11111", "10000", "10000", "11110", "10000", "10000", "11111"),
+    "F": ("11111", "10000", "10000", "11110", "10000", "10000", "10000"),
+    "G": ("01111", "10000", "10000", "10111", "10001", "10001", "01110"),
+    "H": ("10001", "10001", "10001", "11111", "10001", "10001", "10001"),
+    "I": ("11111", "00100", "00100", "00100", "00100", "00100", "11111"),
+    "J": ("00111", "00010", "00010", "00010", "10010", "10010", "01100"),
+    "K": ("10001", "10010", "10100", "11000", "10100", "10010", "10001"),
+    "L": ("10000", "10000", "10000", "10000", "10000", "10000", "11111"),
+    "M": ("10001", "11011", "10101", "10101", "10001", "10001", "10001"),
+    "N": ("10001", "11001", "10101", "10011", "10001", "10001", "10001"),
+    "O": ("01110", "10001", "10001", "10001", "10001", "10001", "01110"),
+    "P": ("11110", "10001", "10001", "11110", "10000", "10000", "10000"),
+    "Q": ("01110", "10001", "10001", "10001", "10101", "10010", "01101"),
     "R": ("11110", "10001", "10001", "11110", "10100", "10010", "10001"),
+    "S": ("01111", "10000", "10000", "01110", "00001", "00001", "11110"),
+    "T": ("11111", "00100", "00100", "00100", "00100", "00100", "00100"),
     "U": ("10001", "10001", "10001", "10001", "10001", "10001", "01110"),
+    "V": ("10001", "10001", "10001", "10001", "10001", "01010", "00100"),
+    "W": ("10001", "10001", "10001", "10101", "10101", "10101", "01010"),
+    "X": ("10001", "10001", "01010", "00100", "01010", "10001", "10001"),
+    "Y": ("10001", "10001", "01010", "00100", "00100", "00100", "00100"),
+    "Z": ("11111", "00001", "00010", "00100", "01000", "10000", "11111"),
 }
 SIZES = (16, 20, 24, 32, 40, 48, 64, 128, 256)
 
@@ -32,9 +50,8 @@ def sha256(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def render(region, size):
+def render(region, size, color):
     """Render a high-contrast two-letter badge, supersampled for small icons."""
-    _, color = VARIANTS[region]
     mask = {
         (offset + x, 4 + y)
         for letter, offset in zip(region, (2, 9))
@@ -100,8 +117,8 @@ def ico(frames):
     return struct.pack("<HHH", 0, 1, len(frames)) + b"".join(entries + images)
 
 
-def icon_assets(region):
-    frames = [(size, render(region, size)) for size in SIZES]
+def icon_assets(region, color):
+    frames = [(size, render(region, size, color)) for size in SIZES]
     all_sizes = ico(frames)
     small = ico([frame for frame in frames if frame[0] <= 64])
     return {
@@ -123,7 +140,7 @@ def git(root, *args):
     return subprocess.check_output(["git", "-C", str(root), *args], text=True).strip()
 
 
-def build_plan(root, region, version, commit):
+def build_plan(root, region, version, commit, registry_path):
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
         fail("Expected a numeric upstream version (major.minor.patch)")
     if not re.fullmatch(r"[0-9a-f]{40}", commit) or git(root, "rev-parse", "HEAD") != commit:
@@ -138,8 +155,13 @@ def build_plan(root, region, version, commit):
     if not re.search(r"^\s*-\s+assets/\s*$", pubspec, re.M):
         fail("Upstream Flutter assets layout changed")
 
-    app, color = VARIANTS[region]
-    aumid = f"RustDesk.Custom.{region}"
+    registry = load_registry(registry_path)
+    region_data = next((item for item in registry["regions"] if item["code"] == region), None)
+    if region_data is None:
+        fail(f"Region is not registered: {region}")
+    app = region_data["appName"]
+    color = region_data["iconRgb"]
+    aumid = region_data["windows"]["taskbarAppId"]
     edits = {
         "libs/hbb_common/src/config.rs": [
             ('pub static ref APP_NAME: RwLock<String> = RwLock::new("RustDesk".to_owned());',
@@ -173,7 +195,7 @@ def build_plan(root, region, version, commit):
             text = replace_once(text, old, new, rel)
         plan[rel] = text.replace("\n", newline).encode("utf-8")
 
-    assets = icon_assets(region)
+    assets = icon_assets(region, color)
     for rel, data in assets.items():
         path = root / rel
         if path.is_symlink() or not path.parent.is_dir():
@@ -198,13 +220,14 @@ def build_plan(root, region, version, commit):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", type=Path, default=Path.cwd())
-    parser.add_argument("--variant", choices=VARIANTS, required=True)
+    parser.add_argument("--variant", required=True)
+    parser.add_argument("--registry", type=Path, default=Path(__file__).resolve().parents[1] / "regions.json")
     parser.add_argument("--version", required=True)
     parser.add_argument("--commit", required=True)
     parser.add_argument("--check-only", action="store_true")
     args = parser.parse_args()
     root = args.root.resolve()
-    plan, manifest = build_plan(root, args.variant, args.version, args.commit)
+    plan, manifest = build_plan(root, args.variant, args.version, args.commit, args.registry)
     if not args.check_only:
         for rel, data in plan.items():
             (root / rel).write_bytes(data)

@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "androidNamespace": "ru.apiva.rustdesk",
+  "regions": [
+    {"code":"PL","appName":"RustDeskPL","iconRgb":[181,32,53],"windows":{"executable":"RustDeskPL.exe","taskbarAppId":"RustDesk.Custom.PL"},"android":{"flavor":"pl","applicationId":"ru.apiva.rustdesk.pl"}},
+    {"code":"EE","appName":"RustDeskEE","iconRgb":[23,85,168],"windows":{"executable":"RustDeskEE.exe","taskbarAppId":"RustDesk.Custom.EE"},"android":{"flavor":"ee","applicationId":"ru.apiva.rustdesk.ee"}},
+    {"code":"RU","appName":"RustDeskRU","iconRgb":[24,120,71],"windows":{"executable":"RustDeskRU.exe","taskbarAppId":"RustDesk.Custom.RU"},"android":{"flavor":"ru","applicationId":"ru.apiva.rustdesk.ru"}}
+  ]
+}
