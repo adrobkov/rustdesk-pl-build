@@ -55,9 +55,11 @@ def prepare(root, registry_path, test_signing):
     for path in new_dir.rglob("*.kt"):
         raw = path.read_bytes()
         text = raw.decode("utf-8")
-        if OLD_PACKAGE not in text:
-            fail(f"Expected old Kotlin package reference in {path}")
-        path.write_bytes(text.replace(OLD_PACKAGE, namespace).encode("utf-8"))
+        # Some upstream Kotlin sources intentionally live in the independent
+        # package "hbb"; only app classes/imports using the old app namespace
+        # are relocated. Do not force every file into the app namespace.
+        if OLD_PACKAGE in text:
+            path.write_bytes(text.replace(OLD_PACKAGE, namespace).encode("utf-8"))
 
     ffi_path = kotlin_root / "ffi.kt"
     ffi_text = ffi_path.read_text(encoding="utf-8")
