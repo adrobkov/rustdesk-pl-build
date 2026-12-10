@@ -91,6 +91,36 @@ def prepare(root, registry_path, test_signing):
     boot_text = replace_once(boot_text, 'Toast.makeText(context, "RustDesk is Open", Toast.LENGTH_LONG).show()', 'Toast.makeText(context, context.getString(R.string.app_name) + " is Open", Toast.LENGTH_LONG).show()', str(boot))
     boot.write_text(boot_text, encoding="utf-8")
 
+    # Use the flavor-specific application label for Android foreground-service
+    # notifications and the visible notification channel name.
+    main_service = new_dir / "MainService.kt"
+    service_text = main_service.read_text(encoding="utf-8")
+    service_text = replace_once(
+        service_text,
+        'const val DEFAULT_NOTIFY_TITLE = "RustDesk"\n',
+        "",
+        str(main_service),
+    )
+    service_text = replace_once(
+        service_text,
+        'val channelName = "RustDesk Service"',
+        'val channelName = getString(R.string.app_name) + " Service"',
+        str(main_service),
+    )
+    service_text = replace_once(
+        service_text,
+        'description = "RustDesk Service Channel"',
+        'description = getString(R.string.app_name) + " Service Channel"',
+        str(main_service),
+    )
+    service_text = replace_once(
+        service_text,
+        ".setContentTitle(DEFAULT_NOTIFY_TITLE)",
+        ".setContentTitle(getString(R.string.app_name))",
+        str(main_service),
+    )
+    main_service.write_text(service_text, encoding="utf-8")
+
     main_manifest = root / "flutter/android/app/src/main/AndroidManifest.xml"
     edit_file(main_manifest, [
         (f'package="{OLD_PACKAGE}"', f'package="{namespace}"'),
