@@ -143,7 +143,7 @@ jobs:
             target: armv7-linux-androideabi
             ndk_script: ndk_arm.sh
             cxx_path: arm-linux-androideabi
-            vcpkg_commit: 6f29f12e82a8293156836ad81cc9bf5af41fe836
+            vcpkg_commit: 9e593bb18ea69cc5095e012465dcd675a822ed0d
           - abi: x86_64
             target: x86_64-linux-android
             ndk_script: ndk_x64.sh
@@ -417,7 +417,7 @@ jobs:
             sums.append(hashlib.sha256(path.read_bytes()).hexdigest() + "  " + path.name)
         (apk.parent / "SHA256SUMS.txt").write_text("\n".join(sums) + "\n", encoding="ascii")
         PY
-        done < <(../builder/scripts/region_registry.py --registry ../builder/regions.json --requested "$REQUESTED_REGIONS" --format tsv)
+        done < <(python3 ../builder/scripts/region_registry.py --registry ../builder/regions.json --requested "$REQUESTED_REGIONS" --format tsv)
     - name: Upload regional Android APKs
       uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
       with:
