@@ -119,6 +119,14 @@ def prepare(root, registry_path, test_signing):
         ".setContentTitle(getString(R.string.app_name))",
         str(main_service),
     )
+    service_text = replace_once(
+        service_text,
+        "val title = _title ?: DEFAULT_NOTIFY_TITLE",
+        "val title = _title ?: getString(R.string.app_name)",
+        str(main_service),
+    )
+    if "DEFAULT_NOTIFY_TITLE" in service_text:
+        fail("Unpatched notification title reference")
     main_service.write_text(service_text, encoding="utf-8")
 
     main_manifest = root / "flutter/android/app/src/main/AndroidManifest.xml"
