@@ -1,4 +1,4 @@
-name: Build RustDesk regional clients (Windows x64)
+name: Build itsDesk regional clients (Windows x64)
 'on':
   workflow_dispatch:
     inputs:
