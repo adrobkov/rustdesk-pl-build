@@ -13,6 +13,7 @@ name: Build itsDesk regional clients (Android)
       - 'regions.json'
       - 'scripts/region_registry.py'
       - 'scripts/prepare_android.py'
+      - 'scripts/brand_windows.py'
 permissions:
   contents: read
 concurrency:
@@ -369,14 +370,15 @@ jobs:
           done
           cert_info="$("$apksigner" verify --print-certs "$apk" 2>&1)" || { echo "$cert_info"; exit 1; }
           echo "$cert_info"
-          cert_fingerprint="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' <<< "$cert_info" | head -n 1)"
-          test -n "$cert_fingerprint"
+          cert_fingerprint="$(python3 -c 'import re,sys; v=set(re.findall(r"^(?:Signer #[0-9]+|V[0-9]+ Signer):? certificate SHA-256 digest: ([0-9a-fA-F]{64})\s*$",sys.stdin.read(),re.M)); sys.exit("Expected exactly one signing certificate SHA-256 fingerprint") if len(v)!=1 else print(v.pop().lower())' <<< "$cert_info")"
+          [[ "$cert_fingerprint" =~ ^[0-9a-f]{64}$ ]]
           out="dist/$app_name"
           mkdir -p "$out"
           cp "$apk" "$out/$app_name-$UPSTREAM_VERSION-android-universal.apk"
           cp LICENCE "$out/LICENCE"
           cp ../builder/regions.json "$out/regions.json"
           cp ../builder/scripts/prepare_android.py "$out/prepare_android.py"
+          cp ../builder/scripts/brand_windows.py "$out/brand_windows.py"
           cp ../builder/scripts/region_registry.py "$out/region_registry.py"
           cp ../builder/.github/workflows/build-android-regional.yml "$out/BUILD-WORKFLOW.yml"
           APP_NAME="$app_name" REGION_CODE="$code" APP_ID="$app_id" FLAVOR="$flavor" APK_CERT="$cert_fingerprint" APK_PATH="$out/$app_name-$UPSTREAM_VERSION-android-universal.apk" python3 - <<'PY'
@@ -404,13 +406,13 @@ jobs:
                 "certificate_sha256": os.environ["APK_CERT"],
                 "in_place_update_compatible_across_runs": False
             },
-            "icon": "Upstream RustDesk icon unchanged; regional emblem deferred"
+            "icon": "Shared itsDesk regional emblem"
         }
         (apk.parent / "BUILD-PROVENANCE.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         (apk.parent / "README-INSTALL.txt").write_text(
             "TEST BUILD ONLY. Install this APK beside other regional variants; its package ID is unique.\n"
             "This build uses an ephemeral CI debug signing key. A later workflow run uses a different key, so it cannot update this installation in place. Uninstalling first removes that app's local data. Do not use for production or Play Store distribution.\n"
-            "The original RustDesk icon is retained for this pilot. Server addresses and keys are not embedded; configure the intended server in the app.\n",
+            "The shared itsDesk regional icon is included. Server addresses and keys are not embedded; configure the intended server in the app.\n",
             encoding="utf-8"
         )
         files = [p for p in apk.parent.iterdir() if p.is_file() and p.name != "SHA256SUMS.txt"]
