@@ -35,8 +35,8 @@ def load_registry(path):
         if not isinstance(code, str) or not re.fullmatch(r"[A-Z]{2}", code):
             fail(f"Invalid ISO alpha-2 region code: {code!r}")
         app_name = region.get("appName")
-        if app_name != f"RustDesk{code}":
-            fail(f"{code}: appName must be RustDesk{code}")
+        if app_name != f"itsDesk{code}":
+            fail(f"{code}: appName must be itsDesk{code}")
         rgb = region.get("iconRgb")
         if not isinstance(rgb, list) or len(rgb) != 3 or any(type(x) is not int or x < 0 or x > 255 for x in rgb):
             fail(f"{code}: iconRgb must contain three integers from 0 to 255")
