@@ -1,4 +1,4 @@
-name: Build RustDesk regional clients (Android)
+name: Build itsDesk regional clients (Android)
 'on':
   workflow_dispatch:
     inputs:
@@ -362,11 +362,13 @@ jobs:
           grep -F "package: name='$app_id'" <<< "$badging"
           grep -F "application-label:'$app_name'" <<< "$badging"
           grep -F "versionName='$UPSTREAM_VERSION'" <<< "$badging"
+          entries="$(unzip -Z1 "$apk")"
           for abi in arm64-v8a armeabi-v7a x86_64; do
-            unzip -Z1 "$apk" | grep -Fx "lib/$abi/librustdesk.so" >/dev/null
-            unzip -Z1 "$apk" | grep -Fx "lib/$abi/libc++_shared.so" >/dev/null
+            grep -Fx "lib/$abi/librustdesk.so" <<< "$entries" || { echo "::error::Missing RustDesk library for $abi"; exit 1; }
+            grep -Fx "lib/$abi/libc++_shared.so" <<< "$entries" || { echo "::error::Missing C++ library for $abi"; exit 1; }
           done
-          cert_info="$("$apksigner" verify --print-certs "$apk" 2>&1)"
+          cert_info="$("$apksigner" verify --print-certs "$apk" 2>&1)" || { echo "$cert_info"; exit 1; }
+          echo "$cert_info"
           cert_fingerprint="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' <<< "$cert_info" | head -n 1)"
           test -n "$cert_fingerprint"
           out="dist/$app_name"
@@ -387,7 +389,7 @@ jobs:
         manifest = {
             "application": os.environ["APP_NAME"],
             "region": os.environ["REGION_CODE"],
-            "android_namespace": "ru.apiva.rustdesk",
+            "android_namespace": "ru.itsdesk",
             "application_id": os.environ["APP_ID"],
             "gradle_flavor": os.environ["FLAVOR"],
             "upstream_version": os.environ["UPSTREAM_VERSION"],
@@ -421,7 +423,7 @@ jobs:
     - name: Upload regional Android APKs
       uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
       with:
-        name: RustDesk-${{ env.UPSTREAM_VERSION }}-Android-regional
+        name: itsDesk-${{ env.UPSTREAM_VERSION }}-Android-regional
         path: source/dist/
         if-no-files-found: error
         retention-days: 30
