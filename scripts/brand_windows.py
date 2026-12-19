@@ -51,36 +51,59 @@ def sha256(data):
 
 
 def render(region, size, color):
-    """Render a high-contrast two-letter badge, supersampled for small icons."""
-    mask = {
-        (offset + x, 4 + y)
-        for letter, offset in zip(region, (2, 9))
-        for y, row in enumerate(GLYPHS[letter])
-        for x, bit in enumerate(row)
-        if bit == "1"
-    }
+    """Shared monitor/iD/region badge, with simplified small tray frames."""
+    import math
+    navy = (12, 39, 72)
+    white = (255, 255, 255)
+    def rounded(x, y, l, t, r, b, rad):
+        if not (l <= x <= r and t <= y <= b):
+            return False
+        dx = max(l + rad - x, 0, x - r + rad)
+        dy = max(t + rad - y, 0, y - b + rad)
+        return dx*dx + dy*dy <= rad*rad
+    def letters(x, y, l, t, scale):
+        ix, iy = int((x-l)/scale), int((y-t)/scale)
+        if x < l or y < t or not 0 <= iy < 7:
+            return False
+        for offset, ch in zip((0, 6), region):
+            if 0 <= ix-offset < 5 and GLYPHS[ch][iy][ix-offset] == "1":
+                return True
+        return False
+    def pixel(x, y):
+        if not rounded(x,y,0.5,0.5,31.5,31.5,6):
+            return (0,0,0,0)
+        if size <= 24:
+            if rounded(x,y,2,2,30,30,5):
+                rgb = white if letters(x,y,5,9,2) else color
+                return (*rgb,255)
+            return (*white,255)
+        rgb = white
+        # Monitor frame and stand.
+        if rounded(x,y,5,10,28,25,3) and not rounded(x,y,6.3,11.3,26.7,23.7,2):
+            rgb = navy
+        if (14 <= x <= 16 and 24 <= y <= 27) or rounded(x,y,10,26,20,27.7,0.7):
+            rgb = navy
+        # iD monogram.
+        if (10 <= x <= 12.5 and 15 <= y <= 21) or (x-11.25)**2+(y-13.2)**2 <= 1.25**2:
+            rgb = navy
+        if rounded(x,y,14,12.5,22,21.5,3.8) and not rounded(x,y,16.7,15,19.5,19,1.4):
+            rgb = navy
+        # Regional curved accent.
+        theta = math.atan2(y-18,x-16)
+        radius = math.hypot(x-16,y-18)
+        if 12.5 <= radius <= 14.5 and -2.95 <= theta <= -0.75:
+            rgb = color
+        if rounded(x,y,18,21,29,28,2.4):
+            rgb = white if letters(x,y,19.1,21.7,0.78) else color
+        return (*rgb,255)
     out = bytearray()
     ss = 4
     for py in range(size):
         for px in range(size):
-            covered = white = 0
-            for sy in range(ss):
-                y = (py + (sy + 0.5) / ss) * 16 / size
-                for sx in range(ss):
-                    x = (px + (sx + 0.5) / ss) * 16 / size
-                    # Rounded square, leaving a transparent perimeter.
-                    dx = max(3.0 - x, 0.0, x - 13.0)
-                    dy = max(3.0 - y, 0.0, y - 13.0)
-                    if dx * dx + dy * dy > 2.45 * 2.45:
-                        continue
-                    covered += 1
-                    if (int(x), int(y)) in mask:
-                        white += 1
-            if covered:
-                rgb = tuple(round((c * (covered - white) + 255 * white) / covered) for c in color)
-                out.extend((*rgb, round(255 * covered / (ss * ss))))
-            else:
-                out.extend((0, 0, 0, 0))
+            samples = [pixel((px+(sx+.5)/ss)*32/size,(py+(sy+.5)/ss)*32/size)
+                       for sy in range(ss) for sx in range(ss)]
+            a = sum(p[3] for p in samples)
+            out.extend(tuple(round(sum(p[i]*p[3] for p in samples)/a) if a else 0 for i in range(3))+(round(a/(ss*ss)),))
     return bytes(out)
 
 
