@@ -347,17 +347,29 @@ jobs:
         $icon = [System.Drawing.Icon]::ExtractAssociatedIcon($exe)
         if ($null -eq $icon) { throw 'Missing embedded EXE icon' }
         $bitmap = $icon.ToBitmap()
+        $referenceIcon = [System.Drawing.Icon]::new((Resolve-Path 'flutter/windows/runner/resources/app_icon.ico').Path, $bitmap.Width, $bitmap.Height)
+        $reference = $referenceIcon.ToBitmap()
         try {
+          if ($reference.Width -ne $bitmap.Width -or $reference.Height -ne $bitmap.Height) { throw 'Reference icon dimensions mismatch' }
           $matched = 0
+          $expected = 0
+          $similar = 0
           $rgb = $branding.icon_rgb
           for ($y=0; $y -lt $bitmap.Height; $y++) {
             for ($x=0; $x -lt $bitmap.Width; $x++) {
               $p = $bitmap.GetPixel($x, $y)
+              $q = $reference.GetPixel($x, $y)
               if ($p.A -gt 100 -and [Math]::Abs($p.R-$rgb[0]) -le 8 -and [Math]::Abs($p.G-$rgb[1]) -le 8 -and [Math]::Abs($p.B-$rgb[2]) -le 8) { $matched++ }
+              if ($q.A -gt 100 -and [Math]::Abs($q.R-$rgb[0]) -le 8 -and [Math]::Abs($q.G-$rgb[1]) -le 8 -and [Math]::Abs($q.B-$rgb[2]) -le 8) { $expected++ }
+              if (($p.A -lt 32 -and $q.A -lt 32) -or ([Math]::Abs($p.A-$q.A) -le 40 -and [Math]::Abs($p.R-$q.R) -le 40 -and [Math]::Abs($p.G-$q.G) -le 40 -and [Math]::Abs($p.B-$q.B) -le 40)) { $similar++ }
             }
           }
-          if ($matched -lt [Math]::Max(4, [int]($bitmap.Width*$bitmap.Height*0.1))) { throw 'Embedded EXE icon palette mismatch' }
+          $total = $bitmap.Width * $bitmap.Height
+          Write-Host "Embedded icon: ${total} pixels, accent actual=$matched expected=$expected, similar=$similar"
+          if ($expected -lt 4 -or $matched -lt [Math]::Max(4, [int]($expected*0.65)) -or $matched -gt [Math]::Ceiling($expected*1.35) -or $similar -lt [Math]::Ceiling($total*0.85)) { throw 'Embedded EXE icon differs from generated regional reference' }
         } finally {
+          $reference.Dispose()
+          $referenceIcon.Dispose()
           $bitmap.Dispose()
           $icon.Dispose()
         }
@@ -393,6 +405,7 @@ jobs:
         }
         $manifest | ConvertTo-Json -Depth 10 | Set-Content ./dist/BUILD-PROVENANCE.json -Encoding utf8
         Copy-Item ../builder/scripts/brand_windows.py ./dist/BRANDING-SOURCE.py
+        Copy-Item ../builder/scripts/region_registry.py ./dist/region_registry.py
         Copy-Item ../builder/regions.json ./dist/regions.json
         Copy-Item ../builder/.github/workflows/build-regional-windows.yml ./dist/BUILD-WORKFLOW.yml
         Get-ChildItem ./dist -File -Recurse | Sort-Object FullName | ForEach-Object {
