@@ -194,6 +194,22 @@ def prepare(root, registry_path, test_signing):
     if "package ffi" not in ffi_path.read_text(encoding="utf-8"):
         fail("JNI bridge package ffi was changed")
 
+    # Use the same deterministic artwork as Windows, per Gradle flavor.
+    from brand_windows import render, png
+    app_src = root / "flutter/android/app/src"
+    for region in registry["regions"]:
+        res = app_src / region["android"]["flavor"] / "res"
+        for density, size in (("mdpi",48),("hdpi",72),("xhdpi",96),("xxhdpi",144),("xxxhdpi",192)):
+            folder = res / ("mipmap-" + density)
+            folder.mkdir(parents=True, exist_ok=True)
+            data = png(size, render(region["code"], size, region["iconRgb"]))
+            for name in ("ic_launcher.png", "ic_launcher_round.png"):
+                (folder / name).write_bytes(data)
+    # Remove upstream adaptive icon XML so it cannot override regional PNGs.
+    for name in ("ic_launcher.xml", "ic_launcher_round.xml"):
+        for path in (app_src / "main/res").glob("mipmap-anydpi*/" + name):
+            path.unlink()
+
     result = {
         "namespace": namespace,
         "regions": [
@@ -208,7 +224,7 @@ def prepare(root, registry_path, test_signing):
         "kotlin_package_relocated": True,
         "ffi_package_preserved": True,
         "test_debug_signing": test_signing,
-        "icon": "upstream unchanged",
+        "icon": "shared itsDesk regional emblem",
     }
     return result
 
