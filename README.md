@@ -1,4 +1,4 @@
-# RustDesk regional clients
+# itsDesk regional clients
 
 Unofficial, independently installable regional RustDesk clients built from pinned upstream source. Windows and Android builds share one extensible region registry: `regions.json`.
 
@@ -6,17 +6,17 @@ Unofficial, independently installable regional RustDesk clients built from pinne
 
 | Region | Application | Android application ID | Windows executable |
 | --- | --- | --- | --- |
-| PL | RustDeskPL | `ru.apiva.rustdesk.pl` | `RustDeskPL.exe` |
-| EE | RustDeskEE | `ru.apiva.rustdesk.ee` | `RustDeskEE.exe` |
-| RU | RustDeskRU | `ru.apiva.rustdesk.ru` | `RustDeskRU.exe` |
+| PL | itsDeskPL | `ru.itsdesk.pl` | `itsDeskPL.exe` |
+| EE | itsDeskEE | `ru.itsdesk.ee` | `itsDeskEE.exe` |
+| RU | itsDeskRU | `ru.itsdesk.ru` | `itsDeskRU.exe` |
 
 Add future regions to `regions.json`; workflows, Gradle flavors and variant selection are derived from that registry. Region codes use uppercase ISO 3166-1 alpha-2.
 
 ## Windows x64
 
-Workflow: **Build RustDesk regional clients (Windows x64)**.
+Workflow: **Build itsDesk regional clients (Windows x64)**.
 
-- Current pilot source: upstream RustDesk 1.5.3, pinned commit `95cca3f661f635b3cc85c04935fe8d96d8f432ef`.
+- Current pilot source: upstream RustDesk 1.5.5, pinned commit `c8fcee54fa301850cbe22190e0c2dc38ba4f67bf`.
 - Choose `ALL` or comma-separated region codes in workflow dispatch.
 - Each artifact contains the complete portable distribution directory, DLLs, `data`, upstream license, provenance and SHA-256 sums.
 - The existing historical RustDeskPL 1.5.0 workflow remains available.
@@ -25,10 +25,10 @@ The current Windows icon generator is a prototype. The final shared circular emb
 
 ## Android
 
-Workflow: **Build RustDesk regional clients (Android)**.
+Workflow: **Build itsDesk regional clients (Android)**.
 
 - Upstream RustDesk 1.5.5, pinned commit `c8fcee54fa301850cbe22190e0c2dc38ba4f67bf`.
-- Android package namespace: `ru.apiva.rustdesk`; each registered region has a unique application ID so all regional apps can be installed simultaneously with separate app data.
+- Android package namespace: `ru.itsdesk`; each registered region has a unique application ID so all regional apps can be installed simultaneously with separate app data.
 - The build relocates upstream Kotlin app classes to the custom namespace. The JNI bridge remains in `ffi.FFI`, matching the upstream Android JNI contract.
 - The workflow compiles ARM64, ARMv7 and x86_64 native libraries once, then packages one universal APK per selected region.
 - The upstream RustDesk launcher icon is retained for this pilot. The shared circular emblem is deferred.
