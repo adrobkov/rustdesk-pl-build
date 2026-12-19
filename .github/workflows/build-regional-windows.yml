@@ -9,11 +9,11 @@ name: Build RustDesk regional clients (Windows x64)
       upstream_version:
         description: Exact upstream Cargo/Flutter version
         type: string
-        default: '1.5.3'
+        default: '1.5.5'
       upstream_commit:
         description: Exact upstream commit SHA (40 lowercase hex digits)
         type: string
-        default: '95cca3f661f635b3cc85c04935fe8d96d8f432ef'
+        default: 'c8fcee54fa301850cbe22190e0c2dc38ba4f67bf'
   push:
     branches: ['build/variants-1.5.3', 'build/android-variants-1.5.5']
     paths:
@@ -27,8 +27,8 @@ concurrency:
   group: regional-windows-${{ github.ref }}
   cancel-in-progress: false
 env:
-  UPSTREAM_VERSION: ${{ inputs.upstream_version || '1.5.3' }}
-  UPSTREAM_COMMIT: ${{ inputs.upstream_commit || '95cca3f661f635b3cc85c04935fe8d96d8f432ef' }}
+  UPSTREAM_VERSION: ${{ inputs.upstream_version || '1.5.5' }}
+  UPSTREAM_COMMIT: ${{ inputs.upstream_commit || 'c8fcee54fa301850cbe22190e0c2dc38ba4f67bf' }}
   REQUESTED_VARIANTS: ${{ inputs.variant || 'ALL' }}
   RUST_VERSION: '1.75'
   LLVM_VERSION: '15.0.6'
@@ -119,7 +119,12 @@ jobs:
         cargo install cargo-expand --version "$CARGO_EXPAND_VERSION" --locked
         cargo install flutter_rust_bridge_codegen --version "$FLUTTER_RUST_BRIDGE_VERSION" --features uuid --locked
         sed -i -e 's/extended_text: 14.0.0/extended_text: 13.0.0/g' flutter/pubspec.yaml
-        pushd flutter && flutter pub get && popd
+        if [ -f .github/patches/flutter_3.22_bridge_pubspec.lock.diff ]; then
+          git apply .github/patches/flutter_3.22_bridge_pubspec.lock.diff
+          pushd flutter && flutter pub get --enforce-lockfile && popd
+        else
+          pushd flutter && flutter pub get && popd
+        fi
     - name: Generate bridge
       run: |
         ~/.cargo/bin/flutter_rust_bridge_codegen --rust-input ./src/flutter_ffi.rs --dart-output ./flutter/lib/generated_bridge.dart --c-output ./flutter/macos/Runner/bridge_generated.h
