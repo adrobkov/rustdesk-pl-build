@@ -20,6 +20,7 @@ name: Build itsDesk regional clients (Windows x64)
       - '.github/workflows/build-regional-windows.yml'
       - 'scripts/brand_windows.py'
       - 'scripts/embed_connections.py'
+      - 'scripts/verify_windows_connection.py'
       - 'scripts/region_registry.py'
       - 'regions.json'
 permissions:
@@ -214,7 +215,9 @@ jobs:
       env:
         ITSDESK_CONNECTIONS: ${{ secrets.ITSDESK_CONNECTIONS }}
       shell: bash
-      run: python ../builder/scripts/embed_connections.py windows --region "$VARIANT"
+      run: |
+        python ../builder/scripts/embed_connections.py windows --region "$VARIANT"
+        python ../builder/scripts/verify_windows_connection.py prepare
     - name: Restore shared bridge
       uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
       with:
@@ -390,7 +393,7 @@ jobs:
       env:
         ITSDESK_CONNECTIONS: ${{ secrets.ITSDESK_CONNECTIONS }}
       shell: bash
-      run: python ../builder/scripts/embed_connections.py verify-windows --region "$VARIANT" --binary dist/librustdesk.dll
+      run: python ../builder/scripts/verify_windows_connection.py verify --region "$VARIANT" --binary dist/librustdesk.dll
     - name: Record build provenance and checksums
       shell: pwsh
       run: |
@@ -411,6 +414,7 @@ jobs:
           branding = $branding
           source_patch = (git diff -- flutter/windows/runner/Runner.rc flutter/windows/runner/main.cpp | Out-String)
           connection_defaults_verified = $true
+          connection_defaults_verification = 'native runtime effective options and rendezvous server'
           connection_defaults_source = 'GitHub Actions secret; editable defaults'
           builder_commit = $env:GITHUB_SHA
           builder = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/tree/$env:GITHUB_SHA"
@@ -424,6 +428,7 @@ jobs:
         Copy-Item ../builder/scripts/brand_windows.py ./dist/BRANDING-SOURCE.py
         Copy-Item ../builder/scripts/region_registry.py ./dist/region_registry.py
         Copy-Item ../builder/scripts/embed_connections.py ./dist/embed_connections.py
+        Copy-Item ../builder/scripts/verify_windows_connection.py ./dist/verify_windows_connection.py
         Copy-Item ../builder/regions.json ./dist/regions.json
         Copy-Item ../builder/.github/workflows/build-regional-windows.yml ./dist/BUILD-WORKFLOW.yml
         Get-ChildItem ./dist -File -Recurse | Sort-Object FullName | ForEach-Object {
