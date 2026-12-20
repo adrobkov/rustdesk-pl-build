@@ -224,7 +224,7 @@ def prepare(root, registry_path, test_signing):
         "kotlin_package_relocated": True,
         "ffi_package_preserved": True,
         "test_debug_signing": test_signing,
-        "icon": "shared itsDesk regional emblem",
+        "icon": "itsDesk regional letters and flag colors (variant C)",
     }
     return result
 

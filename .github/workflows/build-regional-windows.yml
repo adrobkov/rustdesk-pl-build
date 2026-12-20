@@ -19,6 +19,7 @@ name: Build itsDesk regional clients (Windows x64)
     paths:
       - '.github/workflows/build-regional-windows.yml'
       - 'scripts/brand_windows.py'
+      - 'scripts/regional_icon_data.py'
       - 'scripts/embed_connections.py'
       - 'scripts/verify_windows_connection.py'
       - 'scripts/region_registry.py'
@@ -412,7 +413,7 @@ jobs:
           embedded_icon_palette_verified = $true
           packaged_icon_hashes_verified = $true
           branding = $branding
-          source_patch = (git diff -- flutter/windows/runner/Runner.rc flutter/windows/runner/main.cpp | Out-String)
+          source_patch = (git diff -- flutter/windows/runner/Runner.rc flutter/windows/runner/main.cpp src/tray.rs | Out-String)
           connection_defaults_verified = $true
           connection_defaults_verification = 'native runtime effective options and rendezvous server'
           connection_defaults_source = 'GitHub Actions secret; editable defaults'
@@ -426,6 +427,7 @@ jobs:
         }
         $manifest | ConvertTo-Json -Depth 10 | Set-Content ./dist/BUILD-PROVENANCE.json -Encoding utf8
         Copy-Item ../builder/scripts/brand_windows.py ./dist/BRANDING-SOURCE.py
+        Copy-Item ../builder/scripts/regional_icon_data.py ./dist/regional_icon_data.py
         Copy-Item ../builder/scripts/region_registry.py ./dist/region_registry.py
         Copy-Item ../builder/scripts/embed_connections.py ./dist/embed_connections.py
         Copy-Item ../builder/scripts/verify_windows_connection.py ./dist/verify_windows_connection.py

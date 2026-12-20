@@ -11,34 +11,8 @@ import zlib
 
 from region_registry import load_registry
 
-GLYPHS = {
-    "A": ("01110", "10001", "10001", "11111", "10001", "10001", "10001"),
-    "B": ("11110", "10001", "10001", "11110", "10001", "10001", "11110"),
-    "C": ("01111", "10000", "10000", "10000", "10000", "10000", "01111"),
-    "D": ("11110", "10001", "10001", "10001", "10001", "10001", "11110"),
-    "E": ("11111", "10000", "10000", "11110", "10000", "10000", "11111"),
-    "F": ("11111", "10000", "10000", "11110", "10000", "10000", "10000"),
-    "G": ("01111", "10000", "10000", "10111", "10001", "10001", "01110"),
-    "H": ("10001", "10001", "10001", "11111", "10001", "10001", "10001"),
-    "I": ("11111", "00100", "00100", "00100", "00100", "00100", "11111"),
-    "J": ("00111", "00010", "00010", "00010", "10010", "10010", "01100"),
-    "K": ("10001", "10010", "10100", "11000", "10100", "10010", "10001"),
-    "L": ("10000", "10000", "10000", "10000", "10000", "10000", "11111"),
-    "M": ("10001", "11011", "10101", "10101", "10001", "10001", "10001"),
-    "N": ("10001", "11001", "10101", "10011", "10001", "10001", "10001"),
-    "O": ("01110", "10001", "10001", "10001", "10001", "10001", "01110"),
-    "P": ("11110", "10001", "10001", "11110", "10000", "10000", "10000"),
-    "Q": ("01110", "10001", "10001", "10001", "10101", "10010", "01101"),
-    "R": ("11110", "10001", "10001", "11110", "10100", "10010", "10001"),
-    "S": ("01111", "10000", "10000", "01110", "00001", "00001", "11110"),
-    "T": ("11111", "00100", "00100", "00100", "00100", "00100", "00100"),
-    "U": ("10001", "10001", "10001", "10001", "10001", "10001", "01110"),
-    "V": ("10001", "10001", "10001", "10001", "10001", "01010", "00100"),
-    "W": ("10001", "10001", "10001", "10101", "10101", "10101", "01010"),
-    "X": ("10001", "10001", "01010", "00100", "01010", "10001", "10001"),
-    "Y": ("10001", "10001", "01010", "00100", "00100", "00100", "00100"),
-    "Z": ("11111", "00001", "00010", "00100", "01000", "10000", "11111"),
-}
+from regional_icon_data import render
+
 SIZES = (16, 20, 24, 32, 40, 48, 64, 128, 256)
 
 
@@ -48,63 +22,6 @@ def fail(message):
 
 def sha256(data):
     return hashlib.sha256(data).hexdigest()
-
-
-def render(region, size, color):
-    """Shared monitor/iD/region badge, with simplified small tray frames."""
-    import math
-    navy = (12, 39, 72)
-    white = (255, 255, 255)
-    def rounded(x, y, l, t, r, b, rad):
-        if not (l <= x <= r and t <= y <= b):
-            return False
-        dx = max(l + rad - x, 0, x - r + rad)
-        dy = max(t + rad - y, 0, y - b + rad)
-        return dx*dx + dy*dy <= rad*rad
-    def letters(x, y, l, t, scale):
-        ix, iy = int((x-l)/scale), int((y-t)/scale)
-        if x < l or y < t or not 0 <= iy < 7:
-            return False
-        for offset, ch in zip((0, 6), region):
-            if 0 <= ix-offset < 5 and GLYPHS[ch][iy][ix-offset] == "1":
-                return True
-        return False
-    def pixel(x, y):
-        if not rounded(x,y,0.5,0.5,31.5,31.5,6):
-            return (0,0,0,0)
-        if size <= 24:
-            if rounded(x,y,2,2,30,30,5):
-                rgb = white if letters(x,y,5,9,2) else color
-                return (*rgb,255)
-            return (*white,255)
-        rgb = white
-        # Monitor frame and stand.
-        if rounded(x,y,5,10,28,25,3) and not rounded(x,y,6.3,11.3,26.7,23.7,2):
-            rgb = navy
-        if (14 <= x <= 16 and 24 <= y <= 27) or rounded(x,y,10,26,20,27.7,0.7):
-            rgb = navy
-        # iD monogram.
-        if (10 <= x <= 12.5 and 15 <= y <= 21) or (x-11.25)**2+(y-13.2)**2 <= 1.25**2:
-            rgb = navy
-        if rounded(x,y,14,12.5,22,21.5,3.8) and not rounded(x,y,16.7,15,19.5,19,1.4):
-            rgb = navy
-        # Regional curved accent.
-        theta = math.atan2(y-18,x-16)
-        radius = math.hypot(x-16,y-18)
-        if 12.5 <= radius <= 14.5 and -2.95 <= theta <= -0.75:
-            rgb = color
-        if rounded(x,y,18,21,29,28,2.4):
-            rgb = white if letters(x,y,19.1,21.7,0.78) else color
-        return (*rgb,255)
-    out = bytearray()
-    ss = 4
-    for py in range(size):
-        for px in range(size):
-            samples = [pixel((px+(sx+.5)/ss)*32/size,(py+(sy+.5)/ss)*32/size)
-                       for sy in range(ss) for sx in range(ss)]
-            a = sum(p[3] for p in samples)
-            out.extend(tuple(round(sum(p[i]*p[3] for p in samples)/a) if a else 0 for i in range(3))+(round(a/(ss*ss)),))
-    return bytes(out)
 
 
 def png(size, rgba):
@@ -147,6 +64,7 @@ def icon_assets(region, color):
     return {
         "res/icon.ico": all_sizes,
         "res/tray-icon.ico": small,
+        **{f"res/itsdesk-tray-{size}.png": png(size, rgba) for size, rgba in frames if size <= 64},
         "flutter/windows/runner/resources/app_icon.ico": all_sizes,
         "flutter/assets/icon.ico": all_sizes,
         "flutter/assets/icon.png": png(64, dict(frames)[64]),
@@ -190,6 +108,10 @@ def build_plan(root, region, version, commit, registry_path):
             ('pub static ref APP_NAME: RwLock<String> = RwLock::new("RustDesk".to_owned());',
              f'pub static ref APP_NAME: RwLock<String> = RwLock::new("{app}".to_owned());'),
         ],
+        "src/tray.rs": [
+            ("        let image = load_icon_from_asset()\n            .unwrap_or(image::load_from_memory(icon).context(\"Failed to open icon path\")?)\n            .into_rgba8();",
+             "        #[cfg(target_os = \"windows\")]\n        let image = {\n            use winapi::um::winuser::{GetSystemMetrics, SM_CXSMICON};\n            let size = unsafe { GetSystemMetrics(SM_CXSMICON) };\n            let bytes: &[u8] = match size {\n                ..=16 => include_bytes!(\"../res/itsdesk-tray-16.png\"),\n                ..=20 => include_bytes!(\"../res/itsdesk-tray-20.png\"),\n                ..=24 => include_bytes!(\"../res/itsdesk-tray-24.png\"),\n                ..=32 => include_bytes!(\"../res/itsdesk-tray-32.png\"),\n                ..=40 => include_bytes!(\"../res/itsdesk-tray-40.png\"),\n                ..=48 => include_bytes!(\"../res/itsdesk-tray-48.png\"),\n                _ => include_bytes!(\"../res/itsdesk-tray-64.png\"),\n            };\n            image::load_from_memory(bytes).context(\"Failed to open tray icon\")?.into_rgba8()\n        };\n        #[cfg(not(target_os = \"windows\"))]\n        let image = load_icon_from_asset()\n            .unwrap_or(image::load_from_memory(icon).context(\"Failed to open icon path\")?)\n            .into_rgba8();"),
+        ],
         "flutter/windows/runner/Runner.rc": [
             ('VALUE "FileDescription", "RustDesk Remote Desktop"', f'VALUE "FileDescription", "{app} Remote Desktop"'),
             ('VALUE "InternalName", "rustdesk"', f'VALUE "InternalName", "{app}"'),
@@ -223,7 +145,7 @@ def build_plan(root, region, version, commit, registry_path):
         path = root / rel
         if path.is_symlink() or not path.parent.is_dir():
             fail(f"Missing or unsafe asset location: {rel}")
-        if rel.startswith(("res/", "flutter/windows/")) and not path.is_file():
+        if rel.startswith(("res/", "flutter/windows/")) and not rel.startswith("res/itsdesk-tray-") and not path.is_file():
             fail(f"Upstream icon missing: {rel}")
         plan[rel] = data
     manifest = {

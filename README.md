@@ -10,7 +10,7 @@ Unofficial, independently installable regional RustDesk clients built from pinne
 | EE | itsDeskEE | `ru.itsdesk.ee` | `itsDeskEE.exe` |
 | RU | itsDeskRU | `ru.itsdesk.ru` | `itsDeskRU.exe` |
 
-Add future regions to `regions.json`; workflows, Gradle flavors and variant selection are derived from that registry. Region codes use uppercase ISO 3166-1 alpha-2.
+Add future regions to `regions.json` and approved RGBA icon frames/palette to `scripts/regional_icon_data.py`; workflows, Gradle flavors and variant selection are derived from that registry. Region codes use uppercase ISO 3166-1 alpha-2.
 
 ## Windows x64
 
@@ -21,7 +21,7 @@ Workflow: **Build itsDesk regional clients (Windows x64)**.
 - Each artifact contains the complete portable distribution directory, DLLs, `data`, upstream license, provenance and SHA-256 sums.
 - The existing historical RustDeskPL 1.5.0 workflow remains available.
 
-The Windows and Android builds share the regional monitor/iD emblem; Windows uses simplified small tray frames.
+Windows and Android share variant C: large regional letters on a saturated background with the colors of the region's flag at the bottom. Windows tray uses dedicated embedded 16–64px PNGs from the same artwork selected by the system small-icon metric; Windows executable and Flutter icons share the design.
 
 ## Android
 
@@ -31,7 +31,7 @@ Workflow: **Build itsDesk regional clients (Android)**.
 - Android package namespace: `ru.itsdesk`; each registered region has a unique application ID so all regional apps can be installed simultaneously with separate app data.
 - The build relocates upstream Kotlin app classes to the custom namespace. The JNI bridge remains in `ffi.FFI`, matching the upstream Android JNI contract.
 - The workflow compiles ARM64, ARMv7 and x86_64 native libraries once, then packages one universal APK per selected region.
-- Each regional flavor uses the shared itsDesk emblem with its own regional color.
+- Each regional flavor uses the shared variant C artwork for the launcher and packaged Flutter assets.
 - The artifact contains one folder per selected region, each with its APK, build provenance, SHA-256 sums, registry and build instructions.
 
 ### Android signing limitation

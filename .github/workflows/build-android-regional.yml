@@ -14,6 +14,8 @@ name: Build itsDesk regional clients (Android)
       - 'scripts/region_registry.py'
       - 'scripts/prepare_android.py'
       - 'scripts/brand_windows.py'
+      - 'scripts/regional_icon_data.py'
+      - 'scripts/android_icon_assets.py'
       - 'scripts/embed_connections.py'
 permissions:
   contents: read
@@ -359,6 +361,7 @@ jobs:
         test -x "$apksigner"
         while IFS=$'\t' read -r code app_name flavor app_id; do
           echo "Building $app_name ($app_id)"
+          python3 ../builder/scripts/android_icon_assets.py prepare --region "$code"
           rm -f flutter/build/app/outputs/flutter-apk/*.apk
           pushd flutter
           flutter build apk --release --flavor "$flavor" --target-platform android-arm,android-arm64,android-x64
@@ -370,6 +373,7 @@ jobs:
             exit 1
           fi
           apk="${apks[0]}"
+          python3 ../builder/scripts/android_icon_assets.py verify --region "$code" --apk "$apk"
           python3 ../builder/scripts/embed_connections.py verify-android --region "$code" --binary "$apk" --aapt "$aapt"
           badging="$("$aapt" dump badging "$apk")"
           grep -F "package: name='$app_id'" <<< "$badging"
@@ -391,6 +395,8 @@ jobs:
           cp ../builder/regions.json "$out/regions.json"
           cp ../builder/scripts/prepare_android.py "$out/prepare_android.py"
           cp ../builder/scripts/brand_windows.py "$out/brand_windows.py"
+          cp ../builder/scripts/regional_icon_data.py "$out/regional_icon_data.py"
+          cp ../builder/scripts/android_icon_assets.py "$out/android_icon_assets.py"
           cp ../builder/scripts/region_registry.py "$out/region_registry.py"
           cp ../builder/scripts/embed_connections.py "$out/embed_connections.py"
           cp ../builder/.github/workflows/build-android-regional.yml "$out/BUILD-WORKFLOW.yml"
@@ -419,7 +425,7 @@ jobs:
                 "certificate_sha256": os.environ["APK_CERT"],
                 "in_place_update_compatible_across_runs": False
             },
-            "icon": "Shared itsDesk regional emblem",
+            "icon": "itsDesk regional letters and flag colors (variant C)",
             "connection_defaults_verified": True,
             "connection_defaults_source": "GitHub Actions secret; editable defaults"
         }
@@ -427,7 +433,7 @@ jobs:
         (apk.parent / "README-INSTALL.txt").write_text(
             "TEST BUILD ONLY. Install this APK beside other regional variants; its package ID is unique.\n"
             "This build uses an ephemeral CI debug signing key. A later workflow run uses a different key, so it cannot update this installation in place. Uninstalling first removes that app's local data. Do not use for production or Play Store distribution.\n"
-            "The shared itsDesk regional icon and editable regional ID server/public key defaults are included.\n",
+            "The itsDesk variant C regional launcher and Flutter icons and editable regional ID server/public key defaults are included.\n",
             encoding="utf-8"
         )
         files = [p for p in apk.parent.iterdir() if p.is_file() and p.name != "SHA256SUMS.txt"]
