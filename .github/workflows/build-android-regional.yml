@@ -14,6 +14,7 @@ name: Build itsDesk regional clients (Android)
       - 'scripts/region_registry.py'
       - 'scripts/prepare_android.py'
       - 'scripts/brand_windows.py'
+      - 'scripts/embed_connections.py'
 permissions:
   contents: read
 concurrency:
@@ -45,6 +46,10 @@ jobs:
       with:
         path: builder
         persist-credentials: false
+    - name: Validate connection secret
+      env:
+        ITSDESK_CONNECTIONS: ${{ secrets.ITSDESK_CONNECTIONS }}
+      run: python3 builder/scripts/embed_connections.py validate
     - name: Validate and select regions
       id: select
       shell: bash
@@ -190,6 +195,7 @@ jobs:
       run: |
         cp ../builder/regions.json ./regions.json
         python3 ../builder/scripts/prepare_android.py --root . --registry ../builder/regions.json
+        python3 ../builder/scripts/embed_connections.py android-native
         bad=0
         grep -rnE --include='*.rs' 'fn Java_' src libs | grep -v 'fn Java_ffi_FFI_' && bad=1
         grep -rl --include='*.kt' 'external fun' flutter/android | grep -vx 'flutter/android/app/src/main/kotlin/ffi.kt' && bad=1
@@ -241,6 +247,7 @@ jobs:
         mkdir -p "native/${{ matrix.abi }}"
         cp "target/${{ matrix.target }}/release/liblibrustdesk.so" "native/${{ matrix.abi }}/librustdesk.so"
         cp "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/${{ matrix.cxx_path }}/libc++_shared.so" "native/${{ matrix.abi }}/libc++_shared.so"
+        readelf -Ws "native/${{ matrix.abi }}/librustdesk.so" | grep 'Java_ffi_FFI_setRegionalDefaults' > /dev/null
     - name: Upload native library
       uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
       with:
@@ -275,11 +282,14 @@ jobs:
         submodules: recursive
         persist-credentials: false
     - name: Prepare regional package flavors
+      env:
+        ITSDESK_CONNECTIONS: ${{ secrets.ITSDESK_CONNECTIONS }}
       working-directory: source
       shell: bash
       run: |
         cp ../builder/regions.json ./regions.json
         python3 ../builder/scripts/prepare_android.py --root . --registry ../builder/regions.json --test-signing
+        python3 ../builder/scripts/embed_connections.py android-package
         bad=0
         grep -rnE --include='*.rs' 'fn Java_' src libs | grep -v 'fn Java_ffi_FFI_' && bad=1
         grep -rl --include='*.kt' 'external fun' flutter/android | grep -vx 'flutter/android/app/src/main/kotlin/ffi.kt' && bad=1
@@ -339,6 +349,7 @@ jobs:
       shell: bash
       env:
         JAVA_HOME: /usr/lib/jvm/java-17-openjdk-amd64
+        ITSDESK_CONNECTIONS: ${{ secrets.ITSDESK_CONNECTIONS }}
       run: |
         export PATH="$JAVA_HOME/bin:$PATH"
         mkdir -p dist
@@ -359,6 +370,7 @@ jobs:
             exit 1
           fi
           apk="${apks[0]}"
+          python3 ../builder/scripts/embed_connections.py verify-android --region "$code" --binary "$apk" --aapt "$aapt"
           badging="$("$aapt" dump badging "$apk")"
           grep -F "package: name='$app_id'" <<< "$badging"
           grep -F "application-label:'$app_name'" <<< "$badging"
@@ -380,6 +392,7 @@ jobs:
           cp ../builder/scripts/prepare_android.py "$out/prepare_android.py"
           cp ../builder/scripts/brand_windows.py "$out/brand_windows.py"
           cp ../builder/scripts/region_registry.py "$out/region_registry.py"
+          cp ../builder/scripts/embed_connections.py "$out/embed_connections.py"
           cp ../builder/.github/workflows/build-android-regional.yml "$out/BUILD-WORKFLOW.yml"
           APP_NAME="$app_name" REGION_CODE="$code" APP_ID="$app_id" FLAVOR="$flavor" APK_CERT="$cert_fingerprint" APK_PATH="$out/$app_name-$UPSTREAM_VERSION-android-universal.apk" python3 - <<'PY'
         import hashlib
@@ -406,13 +419,15 @@ jobs:
                 "certificate_sha256": os.environ["APK_CERT"],
                 "in_place_update_compatible_across_runs": False
             },
-            "icon": "Shared itsDesk regional emblem"
+            "icon": "Shared itsDesk regional emblem",
+            "connection_defaults_verified": True,
+            "connection_defaults_source": "GitHub Actions secret; editable defaults"
         }
         (apk.parent / "BUILD-PROVENANCE.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         (apk.parent / "README-INSTALL.txt").write_text(
             "TEST BUILD ONLY. Install this APK beside other regional variants; its package ID is unique.\n"
             "This build uses an ephemeral CI debug signing key. A later workflow run uses a different key, so it cannot update this installation in place. Uninstalling first removes that app's local data. Do not use for production or Play Store distribution.\n"
-            "The shared itsDesk regional icon is included. Server addresses and keys are not embedded; configure the intended server in the app.\n",
+            "The shared itsDesk regional icon and editable regional ID server/public key defaults are included.\n",
             encoding="utf-8"
         )
         files = [p for p in apk.parent.iterdir() if p.is_file() and p.name != "SHA256SUMS.txt"]

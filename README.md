@@ -21,7 +21,7 @@ Workflow: **Build itsDesk regional clients (Windows x64)**.
 - Each artifact contains the complete portable distribution directory, DLLs, `data`, upstream license, provenance and SHA-256 sums.
 - The existing historical RustDeskPL 1.5.0 workflow remains available.
 
-The current Windows icon generator is a prototype. The final shared circular emblem/region-code design is deferred; the icon generator does not define the Android branding.
+The Windows and Android builds share the regional monitor/iD emblem; Windows uses simplified small tray frames.
 
 ## Android
 
@@ -31,14 +31,18 @@ Workflow: **Build itsDesk regional clients (Android)**.
 - Android package namespace: `ru.itsdesk`; each registered region has a unique application ID so all regional apps can be installed simultaneously with separate app data.
 - The build relocates upstream Kotlin app classes to the custom namespace. The JNI bridge remains in `ffi.FFI`, matching the upstream Android JNI contract.
 - The workflow compiles ARM64, ARMv7 and x86_64 native libraries once, then packages one universal APK per selected region.
-- The upstream RustDesk launcher icon is retained for this pilot. The shared circular emblem is deferred.
+- Each regional flavor uses the shared itsDesk emblem with its own regional color.
 - The artifact contains one folder per selected region, each with its APK, build provenance, SHA-256 sums, registry and build instructions.
 
 ### Android signing limitation
 
 Pilot APKs are signed with the ephemeral Android debug keystore generated on the hosted runner. All variants from the same run share that certificate, but a later workflow run gets a different key and cannot update an earlier installation in place. Uninstalling first deletes that app's local data. These are test APKs, not production or Play Store releases. Before release/update testing, the owner must provision a persistent signing key and keep its private material outside the repository and build artifacts.
 
-No server addresses, keys, passwords or production connection settings are embedded. Configure each app's intended server manually. The URI scheme remains the upstream `rustdesk://`; with multiple regional apps installed, Android may show an app chooser for such links.
+The URI scheme remains the upstream `rustdesk://`; with multiple regional apps installed, Android may show an app chooser for such links.
+
+## Regional connection defaults
+
+Both workflows require the repository Actions secret `ITSDESK_CONNECTIONS`, a JSON object mapping registered region codes to ID server hostnames and `key` to the common base64 Ed25519 **public** server key. The build rejects missing or invalid values. Relay and API settings are left unchanged; RustDesk infers the relay when not explicitly configured. The values are editable defaults, not enforced settings: existing local settings take precedence. Android loads its flavor-specific defaults in the Application startup before activity or foreground service. The secret is not written to Git or plaintext build provenance; built clients necessarily contain their own public connection parameters. Never provide a server private key or APK signing key in this setting.
 
 ## Acceptance and safety
 
