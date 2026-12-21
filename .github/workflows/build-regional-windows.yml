@@ -1,33 +1,38 @@
-name: Build RustDesk regional clients (Windows x64)
+name: Build itsDesk regional clients (Windows x64)
 'on':
   workflow_dispatch:
     inputs:
       variant:
-        description: Client variant
-        type: choice
-        options: [ALL, PL, EE, RU]
+        description: ALL or comma-separated ISO region codes
+        type: string
         default: ALL
       upstream_version:
         description: Exact upstream Cargo/Flutter version
         type: string
-        default: '1.5.3'
+        default: '1.5.5'
       upstream_commit:
         description: Exact upstream commit SHA (40 lowercase hex digits)
         type: string
-        default: '95cca3f661f635b3cc85c04935fe8d96d8f432ef'
+        default: 'c8fcee54fa301850cbe22190e0c2dc38ba4f67bf'
   push:
-    branches: ['build/variants-1.5.3']
+    branches: ['build/variants-1.5.3', 'build/android-variants-1.5.5']
     paths:
       - '.github/workflows/build-regional-windows.yml'
       - 'scripts/brand_windows.py'
+      - 'scripts/regional_icon_data.py'
+      - 'scripts/embed_connections.py'
+      - 'scripts/verify_windows_connection.py'
+      - 'scripts/region_registry.py'
+      - 'regions.json'
 permissions:
   contents: read
 concurrency:
   group: regional-windows-${{ github.ref }}
   cancel-in-progress: false
 env:
-  UPSTREAM_VERSION: ${{ inputs.upstream_version || '1.5.3' }}
-  UPSTREAM_COMMIT: ${{ inputs.upstream_commit || '95cca3f661f635b3cc85c04935fe8d96d8f432ef' }}
+  UPSTREAM_VERSION: ${{ inputs.upstream_version || '1.5.5' }}
+  UPSTREAM_COMMIT: ${{ inputs.upstream_commit || 'c8fcee54fa301850cbe22190e0c2dc38ba4f67bf' }}
+  REQUESTED_VARIANTS: ${{ inputs.variant || 'ALL' }}
   RUST_VERSION: '1.75'
   LLVM_VERSION: '15.0.6'
   FLUTTER_VERSION: '3.24.5'
@@ -37,7 +42,30 @@ env:
   CARGO_EXPAND_VERSION: '1.0.95'
   FLUTTER_RUST_BRIDGE_VERSION: '1.80.1'
 jobs:
+  prepare:
+    name: Validate regional registry and select variants
+    runs-on: ubuntu-22.04
+    outputs:
+      regions: ${{ steps.select.outputs.regions }}
+    steps:
+    - name: Checkout builder
+      uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      with:
+        path: builder
+        persist-credentials: false
+    - name: Validate connection secret
+      env:
+        ITSDESK_CONNECTIONS: ${{ secrets.ITSDESK_CONNECTIONS }}
+      run: python3 builder/scripts/embed_connections.py validate
+    - name: Select registered regions
+      id: select
+      shell: bash
+      run: |
+        regions=$(python3 builder/scripts/region_registry.py --registry builder/regions.json --requested "$REQUESTED_VARIANTS" --format json)
+        echo "regions=$regions" >> "$GITHUB_OUTPUT"
+
   bridge:
+    needs: [prepare]
     name: Generate shared Flutter bridge and validate branding
     runs-on: ubuntu-22.04
     timeout-minutes: 90
@@ -67,8 +95,8 @@ jobs:
     - name: Check all branding anchors and generated icon hashes
       shell: bash
       run: |
-        for region in PL EE RU; do
-          python3 ../builder/scripts/brand_windows.py --check-only --variant "$region" --version "$UPSTREAM_VERSION" --commit "$UPSTREAM_COMMIT"
+        for region in $(python3 ../builder/scripts/region_registry.py --registry ../builder/regions.json --requested "$REQUESTED_VARIANTS" --format codes); do
+          python3 ../builder/scripts/brand_windows.py --check-only --variant "$region" --registry ../builder/regions.json --version "$UPSTREAM_VERSION" --commit "$UPSTREAM_COMMIT"
         done
         test -z "$(git status --porcelain --ignore-submodules=none)"
     - name: Install prerequisites
@@ -98,7 +126,12 @@ jobs:
         cargo install cargo-expand --version "$CARGO_EXPAND_VERSION" --locked
         cargo install flutter_rust_bridge_codegen --version "$FLUTTER_RUST_BRIDGE_VERSION" --features uuid --locked
         sed -i -e 's/extended_text: 14.0.0/extended_text: 13.0.0/g' flutter/pubspec.yaml
-        pushd flutter && flutter pub get && popd
+        if [ -f .github/patches/flutter_3.22_bridge_pubspec.lock.diff ]; then
+          git apply .github/patches/flutter_3.22_bridge_pubspec.lock.diff
+          pushd flutter && flutter pub get --enforce-lockfile && popd
+        else
+          pushd flutter && flutter pub get && popd
+        fi
     - name: Generate bridge
       run: |
         ~/.cargo/bin/flutter_rust_bridge_codegen --rust-input ./src/flutter_ffi.rs --dart-output ./flutter/lib/generated_bridge.dart --c-output ./flutter/macos/Runner/bridge_generated.h
@@ -141,17 +174,18 @@ jobs:
         retention-days: 7
 
   windows:
-    name: Build and verify ${{ matrix.variant }} Windows x64
-    needs: [bridge, helper]
+    name: Build and verify ${{ matrix.variant.appName }} Windows x64
+    needs: [bridge, helper, prepare]
     runs-on: windows-2022
     timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
-        variant: ${{ fromJSON(inputs.variant == 'PL' && '["PL"]' || inputs.variant == 'EE' && '["EE"]' || inputs.variant == 'RU' && '["RU"]' || '["PL","EE","RU"]') }}
+        variant: ${{ fromJSON(needs.prepare.outputs.regions) }}
     env:
-      VARIANT: ${{ matrix.variant }}
-      APP_NAME: ${{ matrix.variant == 'RU' && 'RustDeskRu' || format('RustDesk{0}', matrix.variant) }}
+      VARIANT: ${{ matrix.variant.code }}
+      APP_NAME: ${{ matrix.variant.appName }}
+      EXE_NAME: ${{ matrix.variant.windows.executable }}
     defaults:
       run:
         working-directory: source
@@ -177,7 +211,14 @@ jobs:
         persist-credentials: false
     - name: Apply exact variant branding
       shell: bash
-      run: python ../builder/scripts/brand_windows.py --variant "$VARIANT" --version "$UPSTREAM_VERSION" --commit "$UPSTREAM_COMMIT"
+      run: python ../builder/scripts/brand_windows.py --variant "$VARIANT" --registry ../builder/regions.json --version "$UPSTREAM_VERSION" --commit "$UPSTREAM_COMMIT"
+    - name: Embed regional connection defaults
+      env:
+        ITSDESK_CONNECTIONS: ${{ secrets.ITSDESK_CONNECTIONS }}
+      shell: bash
+      run: |
+        python ../builder/scripts/embed_connections.py windows --region "$VARIANT"
+        python ../builder/scripts/verify_windows_connection.py prepare
     - name: Restore shared bridge
       uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
       with:
@@ -187,6 +228,19 @@ jobs:
       uses: KyleMayes/install-llvm-action@ebc0426251bc40c7cd31162802432c68818ab8f0
       with:
         version: ${{ env.LLVM_VERSION }}
+    - name: Ensure unzip is available for Flutter setup
+      shell: pwsh
+      run: |
+        $gitUnzip = "C:\Program Files\Git\usr\bin\unzip.exe"
+        if (Test-Path $gitUnzip) {
+          $unzipDir = Split-Path $gitUnzip
+        } else {
+          choco install unzip -y --no-progress
+          $unzip = Get-Command unzip.exe -ErrorAction Stop
+          $unzipDir = Split-Path $unzip.Source
+        }
+        $env:PATH = "$unzipDir;$env:PATH"
+        Add-Content -Path $env:GITHUB_PATH -Value $unzipDir -Encoding utf8
     - name: Install Flutter
       uses: subosito/flutter-action@2783a3f08e1baf891508463f8c6653c258246225
       with:
@@ -219,6 +273,7 @@ jobs:
       with:
         workspaces: source -> target
         prefix-key: regional-windows-${{ matrix.variant }}
+        save-if: 'false'
     - name: Setup vcpkg with GitHub Actions binary cache
       uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2
       with:
@@ -244,7 +299,7 @@ jobs:
         python3 .\build.py --portable --flutter --skip-portable-pack --hwcodec --vram
         if ($LASTEXITCODE -ne 0) { throw "RustDesk build failed: $LASTEXITCODE" }
         Move-Item ./flutter/build/windows/x64/runner/Release ./dist
-        Rename-Item ./dist/rustdesk.exe "$env:APP_NAME.exe"
+        Rename-Item ./dist/rustdesk.exe "$env:EXE_NAME"
         Copy-Item ./LICENCE ./dist/LICENCE -ErrorAction Stop
     - name: Add upstream WindowInjection helper
       uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
@@ -290,9 +345,9 @@ jobs:
         }
         $branding = Get-Content ./VARIANT-BRANDING.json -Raw | ConvertFrom-Json
         if ($branding.application -cne $env:APP_NAME -or $branding.variant -cne $env:VARIANT) { throw 'Branding manifest mismatch' }
-        $exe = Join-Path $dist "$env:APP_NAME.exe"
+        $exe = Join-Path $dist $env:EXE_NAME
         $metadata = (Get-Item -LiteralPath $exe).VersionInfo
-        if ($metadata.ProductName -cne $env:APP_NAME -or $metadata.OriginalFilename -cne "$env:APP_NAME.exe") { throw 'EXE metadata identity mismatch' }
+        if ($metadata.ProductName -cne $env:APP_NAME -or $metadata.OriginalFilename -cne $env:EXE_NAME) { throw 'EXE metadata identity mismatch' }
         if ($metadata.FileDescription -cne "$env:APP_NAME Remote Desktop") { throw 'EXE description mismatch' }
         if ($metadata.ProductVersion -notmatch ('^' + [regex]::Escape($env:UPSTREAM_VERSION) + '([.+-]|$)')) { throw "Unexpected EXE version: $($metadata.ProductVersion)" }
         foreach ($asset in @('icon.png', 'icon.ico')) {
@@ -307,22 +362,39 @@ jobs:
         $icon = [System.Drawing.Icon]::ExtractAssociatedIcon($exe)
         if ($null -eq $icon) { throw 'Missing embedded EXE icon' }
         $bitmap = $icon.ToBitmap()
+        $referenceIcon = [System.Drawing.Icon]::new((Resolve-Path 'flutter/windows/runner/resources/app_icon.ico').Path, $bitmap.Width, $bitmap.Height)
+        $reference = $referenceIcon.ToBitmap()
         try {
+          if ($reference.Width -ne $bitmap.Width -or $reference.Height -ne $bitmap.Height) { throw 'Reference icon dimensions mismatch' }
           $matched = 0
+          $expected = 0
+          $similar = 0
           $rgb = $branding.icon_rgb
           for ($y=0; $y -lt $bitmap.Height; $y++) {
             for ($x=0; $x -lt $bitmap.Width; $x++) {
               $p = $bitmap.GetPixel($x, $y)
+              $q = $reference.GetPixel($x, $y)
               if ($p.A -gt 100 -and [Math]::Abs($p.R-$rgb[0]) -le 8 -and [Math]::Abs($p.G-$rgb[1]) -le 8 -and [Math]::Abs($p.B-$rgb[2]) -le 8) { $matched++ }
+              if ($q.A -gt 100 -and [Math]::Abs($q.R-$rgb[0]) -le 8 -and [Math]::Abs($q.G-$rgb[1]) -le 8 -and [Math]::Abs($q.B-$rgb[2]) -le 8) { $expected++ }
+              if (($p.A -lt 32 -and $q.A -lt 32) -or ([Math]::Abs($p.A-$q.A) -le 40 -and [Math]::Abs($p.R-$q.R) -le 40 -and [Math]::Abs($p.G-$q.G) -le 40 -and [Math]::Abs($p.B-$q.B) -le 40)) { $similar++ }
             }
           }
-          if ($matched -lt [Math]::Max(4, [int]($bitmap.Width*$bitmap.Height*0.1))) { throw 'Embedded EXE icon palette mismatch' }
+          $total = $bitmap.Width * $bitmap.Height
+          Write-Host "Embedded icon: ${total} pixels, accent actual=$matched expected=$expected, similar=$similar"
+          if ($expected -lt 4 -or $matched -lt [Math]::Max(4, [int]($expected*0.65)) -or $matched -gt [Math]::Ceiling($expected*1.35) -or $similar -lt [Math]::Ceiling($total*0.85)) { throw 'Embedded EXE icon differs from generated regional reference' }
         } finally {
+          $reference.Dispose()
+          $referenceIcon.Dispose()
           $bitmap.Dispose()
           $icon.Dispose()
         }
         if (-not (Test-Path (Join-Path $dist 'WindowInjection.dll') -PathType Leaf)) { throw 'Missing WindowInjection helper' }
         Write-Host "PASS: $env:APP_NAME native identity, EXE metadata and icons"
+    - name: Verify packaged connection defaults
+      env:
+        ITSDESK_CONNECTIONS: ${{ secrets.ITSDESK_CONNECTIONS }}
+      shell: bash
+      run: python ../builder/scripts/verify_windows_connection.py verify --region "$VARIANT" --binary dist/librustdesk.dll
     - name: Record build provenance and checksums
       shell: pwsh
       run: |
@@ -331,6 +403,7 @@ jobs:
         $branding = Get-Content ./VARIANT-BRANDING.json -Raw | ConvertFrom-Json
         $manifest = @{
           application = $env:APP_NAME
+          executable = $env:EXE_NAME
           variant = $env:VARIANT
           upstream_version = $env:UPSTREAM_VERSION
           upstream_commit = $env:UPSTREAM_COMMIT
@@ -340,8 +413,10 @@ jobs:
           embedded_icon_palette_verified = $true
           packaged_icon_hashes_verified = $true
           branding = $branding
-          source_patch = (git diff -- flutter/windows/runner/Runner.rc flutter/windows/runner/main.cpp | Out-String)
-          submodule_patch = (git -C libs/hbb_common diff -- src/config.rs | Out-String)
+          source_patch = (git diff -- flutter/windows/runner/Runner.rc flutter/windows/runner/main.cpp src/tray.rs | Out-String)
+          connection_defaults_verified = $true
+          connection_defaults_verification = 'native runtime effective options and rendezvous server'
+          connection_defaults_source = 'GitHub Actions secret; editable defaults'
           builder_commit = $env:GITHUB_SHA
           builder = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/tree/$env:GITHUB_SHA"
           build_run = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"
@@ -352,6 +427,11 @@ jobs:
         }
         $manifest | ConvertTo-Json -Depth 10 | Set-Content ./dist/BUILD-PROVENANCE.json -Encoding utf8
         Copy-Item ../builder/scripts/brand_windows.py ./dist/BRANDING-SOURCE.py
+        Copy-Item ../builder/scripts/regional_icon_data.py ./dist/regional_icon_data.py
+        Copy-Item ../builder/scripts/region_registry.py ./dist/region_registry.py
+        Copy-Item ../builder/scripts/embed_connections.py ./dist/embed_connections.py
+        Copy-Item ../builder/scripts/verify_windows_connection.py ./dist/verify_windows_connection.py
+        Copy-Item ../builder/regions.json ./dist/regions.json
         Copy-Item ../builder/.github/workflows/build-regional-windows.yml ./dist/BUILD-WORKFLOW.yml
         Get-ChildItem ./dist -File -Recurse | Sort-Object FullName | ForEach-Object {
           $relative = $_.FullName.Substring($dist.Length + 1).Replace('\','/')

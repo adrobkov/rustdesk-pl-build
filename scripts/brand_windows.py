@@ -9,18 +9,10 @@ import struct
 import subprocess
 import zlib
 
-VARIANTS = {
-    "PL": ("RustDeskPL", (181, 32, 53)),
-    "EE": ("RustDeskEE", (23, 85, 168)),
-    "RU": ("RustDeskRu", (24, 120, 71)),
-}
-GLYPHS = {
-    "P": ("11110", "10001", "10001", "11110", "10000", "10000", "10000"),
-    "L": ("10000", "10000", "10000", "10000", "10000", "10000", "11111"),
-    "E": ("11111", "10000", "10000", "11110", "10000", "10000", "11111"),
-    "R": ("11110", "10001", "10001", "11110", "10100", "10010", "10001"),
-    "U": ("10001", "10001", "10001", "10001", "10001", "10001", "01110"),
-}
+from region_registry import load_registry
+
+from regional_icon_data import render
+
 SIZES = (16, 20, 24, 32, 40, 48, 64, 128, 256)
 
 
@@ -30,41 +22,6 @@ def fail(message):
 
 def sha256(data):
     return hashlib.sha256(data).hexdigest()
-
-
-def render(region, size):
-    """Render a high-contrast two-letter badge, supersampled for small icons."""
-    _, color = VARIANTS[region]
-    mask = {
-        (offset + x, 4 + y)
-        for letter, offset in zip(region, (2, 9))
-        for y, row in enumerate(GLYPHS[letter])
-        for x, bit in enumerate(row)
-        if bit == "1"
-    }
-    out = bytearray()
-    ss = 4
-    for py in range(size):
-        for px in range(size):
-            covered = white = 0
-            for sy in range(ss):
-                y = (py + (sy + 0.5) / ss) * 16 / size
-                for sx in range(ss):
-                    x = (px + (sx + 0.5) / ss) * 16 / size
-                    # Rounded square, leaving a transparent perimeter.
-                    dx = max(3.0 - x, 0.0, x - 13.0)
-                    dy = max(3.0 - y, 0.0, y - 13.0)
-                    if dx * dx + dy * dy > 2.45 * 2.45:
-                        continue
-                    covered += 1
-                    if (int(x), int(y)) in mask:
-                        white += 1
-            if covered:
-                rgb = tuple(round((c * (covered - white) + 255 * white) / covered) for c in color)
-                out.extend((*rgb, round(255 * covered / (ss * ss))))
-            else:
-                out.extend((0, 0, 0, 0))
-    return bytes(out)
 
 
 def png(size, rgba):
@@ -100,13 +57,14 @@ def ico(frames):
     return struct.pack("<HHH", 0, 1, len(frames)) + b"".join(entries + images)
 
 
-def icon_assets(region):
-    frames = [(size, render(region, size)) for size in SIZES]
+def icon_assets(region, color):
+    frames = [(size, render(region, size, color)) for size in SIZES]
     all_sizes = ico(frames)
     small = ico([frame for frame in frames if frame[0] <= 64])
     return {
         "res/icon.ico": all_sizes,
         "res/tray-icon.ico": small,
+        **{f"res/itsdesk-tray-{size}.png": png(size, rgba) for size, rgba in frames if size <= 64},
         "flutter/windows/runner/resources/app_icon.ico": all_sizes,
         "flutter/assets/icon.ico": all_sizes,
         "flutter/assets/icon.png": png(64, dict(frames)[64]),
@@ -123,7 +81,7 @@ def git(root, *args):
     return subprocess.check_output(["git", "-C", str(root), *args], text=True).strip()
 
 
-def build_plan(root, region, version, commit):
+def build_plan(root, region, version, commit, registry_path):
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
         fail("Expected a numeric upstream version (major.minor.patch)")
     if not re.fullmatch(r"[0-9a-f]{40}", commit) or git(root, "rev-parse", "HEAD") != commit:
@@ -138,12 +96,21 @@ def build_plan(root, region, version, commit):
     if not re.search(r"^\s*-\s+assets/\s*$", pubspec, re.M):
         fail("Upstream Flutter assets layout changed")
 
-    app, color = VARIANTS[region]
-    aumid = f"RustDesk.Custom.{region}"
+    registry = load_registry(registry_path)
+    region_data = next((item for item in registry["regions"] if item["code"] == region), None)
+    if region_data is None:
+        fail(f"Region is not registered: {region}")
+    app = region_data["appName"]
+    color = region_data["iconRgb"]
+    aumid = region_data["windows"]["taskbarAppId"]
     edits = {
         "libs/hbb_common/src/config.rs": [
             ('pub static ref APP_NAME: RwLock<String> = RwLock::new("RustDesk".to_owned());',
              f'pub static ref APP_NAME: RwLock<String> = RwLock::new("{app}".to_owned());'),
+        ],
+        "src/tray.rs": [
+            ("        let image = load_icon_from_asset()\n            .unwrap_or(image::load_from_memory(icon).context(\"Failed to open icon path\")?)\n            .into_rgba8();",
+             "        #[cfg(target_os = \"windows\")]\n        let image = {\n            use winapi::um::winuser::{GetSystemMetrics, SM_CXSMICON};\n            let size = unsafe { GetSystemMetrics(SM_CXSMICON) };\n            let bytes: &[u8] = match size {\n                ..=16 => include_bytes!(\"../res/itsdesk-tray-16.png\"),\n                ..=20 => include_bytes!(\"../res/itsdesk-tray-20.png\"),\n                ..=24 => include_bytes!(\"../res/itsdesk-tray-24.png\"),\n                ..=32 => include_bytes!(\"../res/itsdesk-tray-32.png\"),\n                ..=40 => include_bytes!(\"../res/itsdesk-tray-40.png\"),\n                ..=48 => include_bytes!(\"../res/itsdesk-tray-48.png\"),\n                _ => include_bytes!(\"../res/itsdesk-tray-64.png\"),\n            };\n            image::load_from_memory(bytes).context(\"Failed to open tray icon\")?.into_rgba8()\n        };\n        #[cfg(not(target_os = \"windows\"))]\n        let image = load_icon_from_asset()\n            .unwrap_or(image::load_from_memory(icon).context(\"Failed to open icon path\")?)\n            .into_rgba8();"),
         ],
         "flutter/windows/runner/Runner.rc": [
             ('VALUE "FileDescription", "RustDesk Remote Desktop"', f'VALUE "FileDescription", "{app} Remote Desktop"'),
@@ -173,12 +140,12 @@ def build_plan(root, region, version, commit):
             text = replace_once(text, old, new, rel)
         plan[rel] = text.replace("\n", newline).encode("utf-8")
 
-    assets = icon_assets(region)
+    assets = icon_assets(region, color)
     for rel, data in assets.items():
         path = root / rel
         if path.is_symlink() or not path.parent.is_dir():
             fail(f"Missing or unsafe asset location: {rel}")
-        if rel.startswith(("res/", "flutter/windows/")) and not path.is_file():
+        if rel.startswith(("res/", "flutter/windows/")) and not rel.startswith("res/itsdesk-tray-") and not path.is_file():
             fail(f"Upstream icon missing: {rel}")
         plan[rel] = data
     manifest = {
@@ -198,13 +165,14 @@ def build_plan(root, region, version, commit):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", type=Path, default=Path.cwd())
-    parser.add_argument("--variant", choices=VARIANTS, required=True)
+    parser.add_argument("--variant", required=True)
+    parser.add_argument("--registry", type=Path, default=Path(__file__).resolve().parents[1] / "regions.json")
     parser.add_argument("--version", required=True)
     parser.add_argument("--commit", required=True)
     parser.add_argument("--check-only", action="store_true")
     args = parser.parse_args()
     root = args.root.resolve()
-    plan, manifest = build_plan(root, args.variant, args.version, args.commit)
+    plan, manifest = build_plan(root, args.variant, args.version, args.commit, args.registry)
     if not args.check_only:
         for rel, data in plan.items():
             (root / rel).write_bytes(data)

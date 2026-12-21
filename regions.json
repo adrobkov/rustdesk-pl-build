@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "androidNamespace": "ru.itsdesk",
+  "regions": [
+    {
+      "code": "PL",
+      "appName": "itsDeskPL",
+      "iconRgb": [
+        216,
+        27,
+        73
+      ],
+      "windows": {
+        "executable": "itsDeskPL.exe",
+        "taskbarAppId": "itsDesk.Custom.PL"
+      },
+      "android": {
+        "flavor": "pl",
+        "applicationId": "ru.itsdesk.pl"
+      }
+    },
+    {
+      "code": "EE",
+      "appName": "itsDeskEE",
+      "iconRgb": [
+        8,
+        123,
+        208
+      ],
+      "windows": {
+        "executable": "itsDeskEE.exe",
+        "taskbarAppId": "itsDesk.Custom.EE"
+      },
+      "android": {
+        "flavor": "ee",
+        "applicationId": "ru.itsdesk.ee"
+      }
+    },
+    {
+      "code": "RU",
+      "appName": "itsDeskRU",
+      "iconRgb": [
+        40,
+        93,
+        200
+      ],
+      "windows": {
+        "executable": "itsDeskRU.exe",
+        "taskbarAppId": "itsDesk.Custom.RU"
+      },
+      "android": {
+        "flavor": "ru",
+        "applicationId": "ru.itsdesk.ru"
+      }
+    }
+  ]
+}
